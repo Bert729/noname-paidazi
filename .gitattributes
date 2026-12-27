@@ -1,0 +1,2 @@
+# Git stores LF, but cmd.exe needs CRLF when parsing parenthesized blocks.
+*.cmd text eol=crlf

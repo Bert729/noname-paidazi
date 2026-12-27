@@ -4,21 +4,6 @@ import { mind, learn, guesses } from "./mind.js";
 import { setTimeout as wait } from "node:timers/promises";
 const take = list => list[Math.floor(Math.random() * list.length)];
 const roleNames = { zhu: "主公", fan: "反贼", nei: "内奸", zhong: "忠臣" };
-function remark(m, e, v) {
-	const at = e.from + "号",
-		self = m.seat === e.to,
-		actor = m.seat === e.from;
-	const suspect = Object.entries(guesses(m, v)).find(([, x]) => x.fan > 78)?.[0];
-	if (e.kind === "chat") return take([at + "，你认真的？", "6", "先看他下轮出啥", "我先信一半", m.persona.line, suspect ? "我觉得" + suspect + "号像反" : "先看牌吧"]);
-	if (e.kind === "dying") return actor ? take(["桃呢桃呢", "再捞一下啊", "还能抢救下"]) : take(["谁有桃？", "这下悬了"]);
-	if (e.kind === "die") return actor ? "我先去倒杯水" : take(["走好", "少一个了", "这波有点快"]);
-	if (e.kind === "recover") return self ? take(["舒服了", "多谢啊", "续上了！"]) : "这桃挺关键";
-	if (e.kind === "damage") return self ? take([at + "你打我干啥", "疼啊", "行，我记住了", m.persona.line]) : actor ? take(["先试试", "别急嘛", "这刀还行"]) : take([at + "这刀有点意思", suspect ? suspect + "号像反" : "有点看不懂了", "这俩啥关系啊"]);
-	if (e.kind === "start") return take(["手下留情啊", "开了开了", "主公看我眼色", m.persona.line]);
-	if (e.kind === "judge") return take(["这判定…", "看脸的时候到了", m.persona.line]);
-	if (e.kind === "useCard") return /乐不思蜀/.test(e.text) ? "乐上了？" : /过河拆桥/.test(e.text) ? "又拆啊" : "这手有点意思";
-	return "";
-}
 export class Match {
 	constructor(room, options) {
 		this.room = room;
@@ -37,7 +22,10 @@ export class Match {
 		this.chats = [];
 		this.drafting = true;
 		this.next = 0;
-		this.queue = 0;
+		this.chatTrace = [];
+		this.pendingTalk = [];
+		this.talkBusy = false;
+		this.talkTimer = null;
 		this.step = 0;
 		this.paused = false;
 		this.stats = this.roster.map((s, i) => ({ seat: i + 1, name: s.name, damage: 0, taken: 0, heal: 0, skills: 0, turns: 0, life: 0 }));
@@ -70,6 +58,8 @@ export class Match {
 	}
 	fail(msg) {
 		if (this.closed || this.error) return;
+		clearTimeout(this.talkTimer);
+		this.models.abort.abort();
 		this.error = String(msg).slice(0, 280);
 		console.error(this.error);
 		this.room.update();
@@ -77,6 +67,7 @@ export class Match {
 	}
 	stop() {
 		this.closed = true;
+		clearTimeout(this.talkTimer);
 		this.models.abort.abort();
 		for (const ticket of this.tickets.values()) ticket.resolve(0);
 		this.tickets.clear();
@@ -99,7 +90,18 @@ export class Match {
 		if (spectator && !watch) data.all = f.private;
 		if (host) {
 			data.usage = this.models.usage;
-			if (this.report || (spectator && !this.drafting)) data.traces = this.minds.map(m => (this.report ? m.trace : m.trace.slice(-16)));
+			if (this.report) data.traces = this.minds.map(m => m.trace);
+			else if (spectator && !this.drafting) {
+				// 分别保留最近的模型、回退和常规操作。大量本地点击不会把模型的短评全部挤掉。
+				const counts = [];
+				data.traces = this.minds.map(m => {
+					const groups = [[], [], []];
+					for (const t of m.trace) groups[t.via === "模型" ? 0 : t.fallback ? 1 : 2].push(t);
+					counts.push(groups.map(list => list.length));
+					return groups.flatMap(list => list.slice(-8)).sort((a, b) => a.at - b.at);
+				});
+				data.observation = { counts };
+			}
 		}
 		return data;
 	}
@@ -110,7 +112,7 @@ export class Match {
 			t.resolve(index);
 		}
 	}
-	add(e, depth = 0) {
+	add(e) {
 		e.seq = this.events.length + 1;
 		e.at = Date.now();
 		this.events.push(e);
@@ -127,35 +129,93 @@ export class Match {
 		if (e.kind === "die" && a) a.life = e.round || 1;
 		this.logs.push(e);
 		if (e.kind === "chat") this.chats.push(e);
-		if (!this.closed && !this.report && this.frame.type !== "over" && depth < 2) this.schedule(e, depth);
+		if (this.frame.type !== "over" && !e.ai) this.schedule(e);
 	}
-	chat(n, text, depth = 0) {
+	chat(n, text, ai = false) {
 		if (!this.frame || this.closed || this.report || !text) return;
-		this.add({ kind: "chat", text: String(text).trim().slice(0, 100), round: this.frame.round, from: n, to: 0 }, depth);
+		this.add({ kind: "chat", text: String(text).trim().slice(0, 100), round: this.frame.round, from: n, to: 0, ...(ai ? { ai: true } : {}) });
 		this.room.update();
 	}
-	schedule(e, depth) {
-		const c = this.config;
-		if (c.muted || !c.frequency || this.queue >= 2 || !["chat", "damage", "dying", "die", "recover", "start", "useCard", "judge"].includes(e.kind)) return;
-		if (e.kind === "useCard" && !/顺手牵羊|乐不思蜀|过河拆桥/.test(e.text)) return;
-		if (Math.random() * 100 > c.frequency * (e.kind === "chat" ? 3 : 1) * (depth ? 0.53 : 1)) return;
-		const available = this.minds.filter((m, i) => this.roster[i].bot && !this.roster[i].mute && (!this.frame.board[i].dead || (e.kind === "die" && e.from === i + 1)) && m.seat !== (e.kind === "chat" ? e.from : 0) && Date.now() - m.spoken > 3800);
-		const score = m => Math.random() * m.persona.talk + (m.seat === e.to ? 4 : 0) + (e.kind === "dying" && m.seat === e.from ? 8 : 0);
-		const m = available.map(m => [m, score(m)]).sort((a, b) => b[1] - a[1])[0]?.[0];
-		if (!m) return;
-		m.spoken = Date.now();
-		this.queue++;
-		const v = projection(this.frame, m.seat);
-		this.speak(m, e, v, depth)
-			.catch(() => {})
-			.finally(() => this.queue--);
+	canTalk(n) {
+		const s = this.roster[n - 1];
+		return !!(s?.bot && !s.mute && !this.drafting && !this.closed && !this.report && !this.error && !this.paused && !this.config.muted && this.config.mode !== "local" && this.frame?.board[n - 1] && !this.frame.board[n - 1].dead);
 	}
-	async speak(m, e, v, depth) {
-		const text = (await this.models.request(m, v, true)) ?? remark(m, e, v);
-		await wait(450 + Math.random() * 850);
-		if (this.closed || this.report || this.config.muted || this.roster[m.seat - 1].mute || !text || m.lastSay === text || this.frame.round > v.round + 1) return;
-		m.lastSay = text;
-		this.chat(m.seat, text, depth + 1);
+	conversation() {
+		return { seats: this.roster.map((s, i) => ({ n: i + 1, nickname: s.name, hero: this.frame.board[i].short })), messages: this.chats.slice(-12).map(({ seq, from, text, round }) => ({ seq, from, text, round })) };
+	}
+	// 一次结算中连续出现的公开事件合并给模型。AI 发言只进入后续上下文，不递归触发新的请求。
+	schedule(e) {
+		if (this.drafting || this.config.muted || this.config.mode === "local" || this.closed || this.report || this.error) return;
+		if (!["start", "chat", "useCard", "useSkill", "damage", "dying", "die", "recover", "judge", "compareResult", "give", "link", "turnOver"].includes(e.kind)) return;
+		const { seq, kind, from, to, text, amount, round, targets, winner } = e;
+		this.pendingTalk.push({ seq, kind, from, to, text, amount, round, targets, winner });
+		if (this.pendingTalk.length > 16) this.pendingTalk.shift();
+		this.armConversation();
+	}
+	armConversation() {
+		if (this.talkBusy || this.talkTimer || this.closed || this.report || this.error || !this.pendingTalk.length) return;
+		this.talkTimer = setTimeout(() => {
+			this.talkTimer = null;
+			this.talkBusy = true;
+			this.discuss()
+				.catch(() => {})
+				.finally(() => {
+					this.talkBusy = false;
+					this.armConversation();
+				});
+		}, 500);
+	}
+	async discuss() {
+		const events = this.pendingTalk.splice(0);
+		if (!events.length || this.closed || this.report || this.error) return;
+		const { board, round, turn } = this.frame;
+		const last = this.chats.at(-1);
+		const lastChat = last?.seq || 0;
+		const eligible = this.minds.filter(m => this.canTalk(m.seat) && !(events.at(-1).kind === "chat" && m.seat === last?.from)).map(m => m.seat);
+		if (!eligible.length || (!this.models.key && !this.config.url.startsWith("http://"))) return;
+		const context = this.conversation();
+		const prompt = { round, turn, events, eligible, ...context, table: board.map(({ n, short, hp, max, role, count, dead, linked }, i) => ({ n, short, hp, max, role, count, dead, linked, style: this.roster[i].persona.style, talk: this.roster[i].persona.talk })) };
+		const detail = {};
+		const n = await this.models.request(null, prompt, "speaker", detail);
+		if (this.closed || this.report) return;
+		const log = { round, at: Date.now(), trigger: events.map(x => x.seq), source: "桌面事件", speaker: n || 0, model: this.config.model, selection: detail.purpose };
+		this.chatTrace.push(log);
+		if (!n) {
+			log.status = n === 0 ? "全桌沉默" : "未完成";
+			if (detail.fallback) log.fallback = detail.fallback;
+			return;
+		}
+		if (!this.canTalk(n) || lastChat !== (this.chats.at(-1)?.seq || 0) || round !== this.frame.round) {
+			log.status = "局势已变化";
+			return;
+		}
+		// 只有选中的座位可以看自己的身份、手牌和计划，且仍可选择沉默。
+		const m = this.minds[n - 1],
+			utterance = {};
+		const text = await this.models.request(m, projection(this.frame, n), "voice", utterance, { ...context, events });
+		log.model = this.roster[n - 1].model || this.config.model;
+		log.purpose = utterance.purpose;
+		if (utterance.fallback) log.fallback = utterance.fallback;
+		this.publish(n, text, lastChat, round, log);
+	}
+	publish(n, text, lastChat, round, log) {
+		if (!text) {
+			log.status = text == null ? "未完成" : "保持沉默";
+			return;
+		}
+		if (!this.canTalk(n) || lastChat !== (this.chats.at(-1)?.seq || 0) || this.frame.round !== round) {
+			log.status = "局势已变化";
+			return;
+		}
+		if (this.chats.slice(-8).some(e => e.text === text)) {
+			log.status = "重复发言已忽略";
+			return;
+		}
+		log.status = "发言";
+		log.text = text;
+		log.messageSeq = this.events.length + 1;
+		this.models.usage.spoken++;
+		this.chat(n, text, true);
 	}
 	async gate() {
 		while (this.paused && !this.closed && !this.step) await wait(60);
@@ -193,7 +253,16 @@ export class Match {
 		if (index == null && !this.closed) {
 			this.room.update();
 			const start = Date.now();
-			index = d.moves.length === 1 ? 0 : await this.models.decide(m, v);
+			const speech = this.canTalk(n) ? { context: this.conversation() } : null;
+			const lastChat = this.chats.at(-1)?.seq || 0;
+			index = d.moves.length === 1 ? 0 : await this.models.decide(m, v, speech);
+			if (speech?.text != null && !this.closed && !this.report) {
+				const entry = m.trace.at(-1);
+				const log = { round: v.round, at: Date.now(), source: "操作决策", speaker: n, model: entry.model, action: entry.action };
+				this.chatTrace.push(log);
+				this.publish(n, speech.text, lastChat, v.round, log);
+				if (log.text) entry.say = log.text;
+			}
 			const ms = (d.moves.length > 1 ? this.config.think : 100) / this.config.speed - (Date.now() - start);
 			if (ms > 0) await wait(ms);
 		}
@@ -232,12 +301,24 @@ export class Match {
 			if (this.config.cross && this.roster[i].bot) this.room.memory[s.name] = m.history.slice(-6).map(e => ({ kind: e.kind, who: this.roster[e.from - 1]?.name, other: this.roster[e.to - 1]?.name, text: e.kind === "chat" ? e.text : "" }));
 		}
 		this.report = { side, rounds: f.round, stats: this.stats, totals: this.room.totals, summary: side + "获胜，" + this.stats.slice().sort((a, b) => b.damage - a.damage)[0].name + "造成伤害最多" };
+		clearTimeout(this.talkTimer);
 		this.models.abort.abort();
 		this.room.save();
 		this.room.update();
 		setTimeout(() => this.engine?.close().catch(() => {}), 300);
 	}
 	export() {
-		return { report: this.report, events: this.events, usage: this.models.usage, traces: this.minds.map(m => m.trace), heroes };
+		return {
+			report: this.report,
+			events: this.events,
+			usage: this.models.usage,
+			traces: this.minds.map(m => m.trace),
+			aiReview: {
+				description: "traces 按座位顺序记录选择。reason 为模型战术短评或本地规则，alternative 与 tradeoff 为模型提供的备选操作与代价，plan 为计划，target 为集火意向，suspect 为疑反座位，guesses 为本地身份估计，scores 为本地候选评分。发言记录含模型给出的简短交流目的。以上不含模型内部推理。",
+				seats: this.minds.map((m, i) => ({ seat: i + 1, name: this.stats[i].name, hero: heroes[this.stats[i].hero], role: roleNames[this.stats[i].role], decisions: m.trace.length, modelDecisions: m.trace.filter(t => t.via === "模型").length, spoken: this.chats.filter(t => t.ai && t.from === i + 1).length })),
+				conversation: this.chatTrace,
+			},
+			heroes,
+		};
 	}
 }

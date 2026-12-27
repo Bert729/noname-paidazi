@@ -43,7 +43,7 @@ const room = {
 	totals: saved.totals || {},
 	presets: saved.presets || [],
 	profiles: saved.profiles || [],
-	people: saved.people || personas,
+	people: (saved.people || personas).map(({ name, style, risk, talk }) => ({ name, style, risk, talk })),
 	pool: saved.pool || Object.keys(heroes),
 	roster: [],
 	watch: false,
@@ -299,7 +299,7 @@ async function handle(ws, d) {
 		const p = d.value || {},
 			name = str(p.name);
 		if (!name) throw Error("请填写人格名称");
-		const value = { name, style: str(p.style, 250), line: str(p.line, 35), risk: Math.max(1, Math.min(+p.risk || 5, 10)), talk: Math.max(1, Math.min(+p.talk || 5, 10)) };
+		const value = { name, style: str(p.style, 250), risk: Math.max(1, Math.min(+p.risk || 5, 10)), talk: Math.max(1, Math.min(+p.talk || 5, 10)) };
 		const idx = room.people.findIndex(q => q.name === name);
 		if (idx < 0) room.people.push(value);
 		else room.people[idx] = value;
@@ -321,14 +321,14 @@ async function handle(ws, d) {
 			s.auto = false;
 			s.ready = s.bot || j === 0;
 		}
-	} else if (d.type === "export" && match?.report) send(ws, { type: "export", value: match.export() });
+	} else if (d.type === "export" && match?.report) send(ws, { type: "export", html: d.format === "html", value: match.export() });
 	else if (d.type === "view" && room.watch) ws.view = Number.isInteger(d.n) && room.roster[d.n - 1] ? d.n : 0;
 	else if (d.type === "pause" && room.watch && match) match.paused = !match.paused;
 	else if (d.type === "step" && room.watch && match) {
 		match.paused = true;
 		match.step = 1;
 	} else if (d.type === "tune") {
-		const c = settings({ ...room.config, speed: d.speed, frequency: d.frequency, muted: d.muted });
+		const c = settings({ ...room.config, speed: d.speed, muted: d.muted });
 		Object.assign(room.config, c);
 		revision++;
 		room.save();

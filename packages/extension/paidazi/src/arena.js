@@ -455,7 +455,7 @@ function render(data) {
 		lastTurn = g.turn;
 		_status.currentPhase = g.turn ? player(g.turn) : undefined;
 	}
-	phaseLine.textContent = (state.watch ? (state.view ? state.view + "号视角" : "全身份观战") + "　" : "") + (g.round ? "第" + g.round + "轮　" + (g.phaseName ? g.phaseName + "阶段　" : "") + "牌堆 " + g.left : "选将中");
+	phaseLine.textContent = g.report ? "" : (state.watch ? (state.view ? state.view + "号视角" : "全身份观战") + "　" : "") + (g.round ? "第" + g.round + "轮　" + (g.phaseName ? g.phaseName + "阶段　" : "") + "牌堆 " + g.left : "选将中");
 	events(g);
 }
 function sendChoice(event) {

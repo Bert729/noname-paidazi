@@ -598,56 +598,123 @@ body.native dialog .result {
 	padding: 8px 6px;
 	font-size: 14px;
 }
+
+body.native:has(.pd-observation) {
+	--dock: clamp(290px, 24vw, 370px);
+}
 .pd-observation {
 	font-size: 14px;
 	line-height: 1.55;
 	color: #ffedce;
+	padding-bottom: 15px;
 }
-.pd-observation h3,
-.pd-observation h4 {
-	margin: 6px 0;
-	color: #ffdb9a;
+.pd-who,
+.pd-picks,
+.pd-sources,
+.pd-scores > div {
+	display: flex;
+	gap: 6px;
+	align-items: baseline;
+	justify-content: space-between;
+}
+.pd-who strong {
+	color: #ffdfa7;
+	font-size: 16px;
 }
 .pd-observation small {
-	color: #cebca0;
 	font-size: 12px;
+	color: #cdbda3;
 }
-.pd-observation .pd-seats,
-.pd-estimates {
-	display: grid;
-	grid-template-columns: repeat(4, 1fr);
-	gap: 5px;
-	margin: 12px 0;
-}
-.pd-estimates {
-	grid-template-columns: repeat(2, 1fr);
-	font-size: 12px;
-}
-.pd-observation button {
-	padding: 4px 1px;
+#log .pd-recap {
+	color: #edc282;
 	font-size: 13px;
+	padding-left: 9px;
+	border-left: 2px solid #da9d41;
+	margin-bottom: 2px;
+}
+.pd-filters {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding: 9px 0;
+	background: #302720;
+	border-bottom: 1px solid #846848;
+}
+.pd-sources {
+	gap: 3px;
+	flex-wrap: wrap;
+}
+.pd-observation button,
+.pd-picks select {
+	padding: 6px 4px;
+	flex: 1 1 auto;
 	border-radius: 5px;
+	font-size: 12px;
+	min-width: 0;
+	color: #e2cfb2;
+	background: #45382d;
+	border-color: #725f48;
 }
 .pd-observation button.selected {
 	color: #24180e;
 	background: #f1d49f;
 }
-.pd-observation .pd-follow {
-	float: right;
-	background: transparent;
-	padding: 1px 5px;
-	color: #efcd92;
+.pd-picks {
+	margin-top: 6px;
+}
+.pd-picks select {
+	background: #251e18;
 }
 .pd-observation article {
-	margin: 9px 0;
-	border-top: 1px solid #c79e5e60;
-	padding: 9px 0;
+	margin: 10px 0;
+	border: 1px solid #6d5845;
+	background: #211b17;
+	border-radius: 8px;
+	padding: 11px;
+}
+.pd-observation article[data-source="0"] {
+	background: linear-gradient(150deg, #23342d, #22201c 60%);
+	border-color: #536b55;
+}
+.pd-observation article[data-source="0"] .pd-origin {
+	color: #98d4b9;
+}
+.pd-observation h4 {
+	margin: 8px 0 2px;
+	color: #ffdb9a;
+	font-size: 16px;
+}
+#log .pd-observation .pd-blocked {
+	color: #f2ba88;
 }
 .pd-observation summary {
 	cursor: pointer;
 	color: #dcb980;
 	font-size: 13px;
 }
-.pd-observation strong {
-	display: block;
+.pd-estimates {
+	display: grid;
+	grid-template-columns: repeat(2, 1fr);
+	gap: 5px;
+}
+.pd-estimates,
+.pd-scores {
+	font-size: 12px;
+	color: #cfbea8;
+	margin: 6px 0;
+}
+.pd-scores > div:first-child {
+	color: #ffda98;
+}
+.pd-scores > div {
+	border-bottom: 1px solid #ffffff12;
+	padding: 2px 0;
+}
+.pd-scores b {
+	font-variant-numeric: tabular-nums;
+}
+@media (max-height: 530px) {
+	.pd-filters {
+		position: static;
+	}
 }

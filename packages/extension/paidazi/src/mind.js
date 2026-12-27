@@ -1,18 +1,18 @@
 // 这个模块只接收一个座位的可见信息，不引用无名杀全局对象或其他座位的记忆。
 export const personas = [
-	["军八老油条", "盯行动找队友，先手拆顺控场，点名质疑", 5, 6, "先别急着交底"],
-	["暴躁菜刀", "优先强攻，有杀就出，越被打越上头", 10, 8, "有本事再来"],
-	["乐子人", "偏爱群攻和翻盘，大胆起哄接梗", 8, 10, "哈哈哈又有节目了"],
-	["沉默高手", "偏防御运营，很少开口，关键时刻报点", 3, 1, "看牌序"],
-	["记仇哥", "优先反击打过自己的人，记得救命之恩", 7, 7, "这笔我记着了"],
-	["嘴硬王", "积极拼点，爱给自己找台阶", 7, 8, "这波我有想法"],
-	["老好人", "偏爱辅助，主动救队友，温和劝架", 2, 5, "好好打嘛"],
-	["阴谋论者", "容易怀疑救人和表忠背后的动机", 4, 9, "这事不对劲"],
-	["萌新", "熟悉规则，偶尔选错目标，爱问队友", 6, 5, "这咋选啊"],
-	["赌狗", "偏爱判定、拼点和极限操作，敢于赌牌", 9, 7, "我赌一手"],
-].map(([name, style, risk, talk, line]) => ({ name, style, risk, talk, line }));
+	["军八老油条", "盯行动找队友，先手拆顺控场，点名质疑", 5, 6],
+	["暴躁菜刀", "优先强攻，有杀就出，越被打越上头", 10, 8],
+	["乐子人", "偏爱群攻和翻盘，大胆起哄接梗", 8, 10],
+	["沉默高手", "偏防御运营，很少开口，关键时刻报点", 3, 1],
+	["记仇哥", "优先反击打过自己的人，记得救命之恩", 7, 7],
+	["嘴硬王", "积极拼点，爱给自己找台阶", 7, 8],
+	["老好人", "偏爱辅助，主动救队友，温和劝架", 2, 5],
+	["阴谋论者", "容易怀疑救人和表忠背后的动机", 4, 9],
+	["萌新", "熟悉规则，偶尔选错目标，爱问队友", 6, 5],
+	["赌狗", "偏爱判定、拼点和极限操作，敢于赌牌", 9, 7],
+].map(([name, style, risk, talk]) => ({ name, style, risk, talk }));
 export function mind(seat, persona, past = []) {
-	return { seat, persona, past, recent: [], history: [], grudge: {}, votes: {}, plan: "", target: 0, spoken: 0, turn: 0, lastId: null, tries: 0, skipped: new Set(), trace: [], lastSay: "", mistakes: 0 };
+	return { seat, persona, past, recent: [], history: [], grudge: {}, votes: {}, plan: "", target: 0, turn: 0, lastId: null, tries: 0, skipped: new Set(), trace: [], mistakes: 0 };
 }
 export function learn(m, e, board) {
 	const lord = board.find(x => x.role === "zhu")?.n;
@@ -71,12 +71,18 @@ function threat(m, v, p) {
 }
 export function local(m, v) {
 	const { event, moves, phase, prompt } = v;
-	m.rule = "按当前可用操作和手牌优先级选择";
+	m.rule = "按确认、取消、结束、选项的次序取首个可用操作";
+	m.scores = null;
 	const entries = moves.map((a, i) => ({ ...a, i }));
 	const find = kind => entries.find(a => a.kind === kind);
 	const selected = entries.filter(a => a.selected),
 		free = kind => entries.filter(a => a.kind === kind && !a.selected);
-	const best = (a, score) => a.map(x => [x, score(x)]).sort((a, b) => b[1] - a[1])[0]?.[0];
+	// 保留作决定时真实使用的分数。带随机项的评估不能在复盘时重新计算。
+	const best = (a, score) => {
+		const ranked = a.map(x => [x, score(x)]).sort((a, b) => b[1] - a[1]);
+		m.scores = ranked.slice(0, 3).map(([x, n]) => [x.label, Number(Number(n).toFixed(2))]);
+		return ranked[0]?.[0];
+	};
 	const ok = find("ok"),
 		cancel = find("cancel"),
 		end = find("end"),
@@ -97,32 +103,43 @@ export function local(m, v) {
 	}
 	m.tries++;
 	if (find("hero")) {
-		m.rule = "按人格风险偏好、伤害能力和摸牌收益选将";
+		m.rule = "风险偏好 " + risk + "/10，偏进攻武将基础分 " + risk + "，其余 " + (10 - risk) + "。摸牌或获得牌加 3 分，再加随机分。";
 		return best(entries, a => {
 			const aggressive = /杀|伤害|拼点|判定/.test(a.info);
 			return (aggressive ? risk : 10 - risk) + (/摸|获得/.test(a.info) ? 3 : 0) + Math.random() * 6;
 		}).i;
 	}
 	if (event === "chooseBool" && ok && cancel) {
-		m.rule = "按发动代价与风险偏好决定是否发动";
+		m.rule = "风险偏好 " + risk + "/10。" + (/失去|弃置|减.*上限/.test(prompt) ? "提示中有代价，偏好低于 5 会取消。" : "未匹配到代价关键词，选择发动。");
 		return (/失去|弃置|减.*上限/.test(prompt) && risk < 6 ? cancel : ok).i;
 	}
-	if (m.tries > 22) return (end || cancel || ok || controls[0] || entries[m.tries % entries.length]).i;
+	if (m.tries > 22) {
+		m.rule = "同一操作已尝试 " + m.tries + " 次，优先结束或取消以避免重复。";
+		return (end || cancel || ok || controls[0] || entries[m.tries % entries.length]).i;
+	}
 	if (ok && (selected.length || !phase || !cards.length)) {
-		m.rule = "提交已满足条件的选择";
+		m.rule = selected.length ? "确认已选的" + selected.map(x => x.label).join("、") : "当前可直接确认";
 		return ok.i;
 	}
-	if (controls.length && !phase) return (controls.find(x => !/^取消|不发动|放弃/.test(x.label)) || controls[0]).i;
+	if (controls.length && !phase) {
+		m.rule = "从 " + controls.length + " 个选项中优先选择第一个非取消项";
+		return (controls.find(x => !/^取消|不发动|放弃/.test(x.label)) || controls[0]).i;
+	}
 	if (buttons.length) {
-		m.rule = "优先选桃或无中生有，同等优先级随机选";
+		m.rule = "桃和无中生有优先级为 4，其他选项取 0 至 1 的随机分。";
 		return best(buttons, a => (/桃|无中/.test(a.label) ? 4 : Math.random())).i;
 	}
 	if (targets.length) {
 		const help = /救|回复|交给|令.*摸|补充|分配/.test(prompt) || top?.key === "tao";
 		const score = a => threat(m, v, v.board[a.key - 1]) * (help ? -1 : 1);
-		m.rule = help ? "优先帮助威胁评分低的角色" : "按身份倾向、集火目标和体力评估威胁";
 		const t = best(targets, score);
-		if (phase && !help && score(t) < -8 && end) return end.i;
+		const p = v.board[t.key - 1];
+		const factors = [p.hp + " 点体力", p.role === "zhu" ? "主公" : "", m.target === t.key ? "当前集火目标" : "", m.grudge[t.key] ? "对我造成过威胁" : ""].filter(Boolean);
+		m.rule = (help ? "援助时将威胁分反向排序。" : "按威胁分从高到低选择。") + t.label + "（" + factors.join("，") + "），共 " + targets.length + " 个候选目标。";
+		if (phase && !help && score(t) < -8 && end) {
+			m.rule = "最高威胁分仍低于 -8，选择结束出牌。";
+			return end.i;
+		}
 		return t.i;
 	}
 	const priority = a => ({ tao: me.hp < me.max ? 14 : 0, wuzhong: 13, shunshou: 11, guohe: 10, sha: risk + 4, juedou: risk + 3, nanman: risk + 1, wanjian: risk + 1, jiu: 6, wugu: 2, taoyuan: 1, tiesuo: 2, shandian: risk - 7, wuxie: 1 })[a.key] ?? (a.info?.type === "equip" ? 9 : 5);
@@ -132,13 +149,14 @@ export function local(m, v) {
 			priority
 		);
 		if (use && !top) {
-			m.rule = "按体力、牌效和风险偏好优先使用可用手牌";
+			const policy = { sha: "杀的优先级为风险偏好 " + risk + " 加 4", jiu: "酒的固定优先级为 6", wuzhong: "无中生有的固定优先级为 13", tao: "已损失 " + (me.max - me.hp) + " 点体力，桃优先级升至 14" }[use.key] || "按牌效排序，" + use.label + " 优先级为 " + priority(use);
+			m.rule = policy + "。" + (m.scores.length === 1 ? "没有其他可比较的手牌。" : m.scores[0][1] === m.scores[1][1] ? "同分时按手牌顺序选第一张。" : "候选手牌按优先级从高到低排列。");
 			m.skipped.add(use.label);
 			return use.i;
 		}
 		const skill = free("skill").find(a => !m.skipped.has(a.key) && !/重铸|整肃/.test(a.label));
 		if (skill && !selected.length && risk >= 5) {
-			m.rule = "当前偏好允许主动尝试可用技能";
+			m.rule = "风险偏好 " + risk + "/10 达到主动发动门槛 5，尝试尚未使用的技能。";
 			m.skipped.add(skill.key);
 			return skill.i;
 		}
@@ -156,9 +174,12 @@ export function local(m, v) {
 		}
 		if (/濒死|救援|桃救/.test(prompt) && cancel) {
 			const dying = v.board.find(p => !p.dead && p.hp <= 0);
-			if (dying && threat(m, v, dying) > 0 && m.persona.name !== "老好人") return cancel.i;
+			if (dying && threat(m, v, dying) > 0 && m.persona.name !== "老好人") {
+				m.rule = dying.n + " 号的威胁评分大于 0，当前人格选择不救。";
+				return cancel.i;
+			}
 		}
-		m.rule = "按响应条件优先打出闪，否则选首张合法牌";
+		m.rule = cards.some(a => a.key === "shan") ? "可用手牌里有闪，按规则优先选闪。" : "有 " + cards.length + " 张可用牌，按手牌顺序选择第一张。";
 		return (cards.find(a => a.key === "shan") || cards[0]).i;
 	}
 	return (ok || cancel || end || controls[0] || free("skill")[0] || entries[0]).i;

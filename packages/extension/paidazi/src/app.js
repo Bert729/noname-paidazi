@@ -188,8 +188,8 @@ function connect() {
 			}
 		} else if (d.type === "export") {
 			const link = document.createElement("a");
-			link.href = URL.createObjectURL(new Blob([JSON.stringify(d.value, null, 2)], { type: "application/json" }));
-			link.download = "牌搭子-" + Date.now() + ".json";
+			link.href = URL.createObjectURL(new Blob([d.html ? reviewPage(d.value) : JSON.stringify(d.value, null, 2)], { type: d.html ? "text/html;charset=utf-8" : "application/json" }));
+			link.download = "牌搭子-" + Date.now() + (d.html ? "-AI复盘.html" : ".json");
 			link.click();
 			setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 		}
@@ -249,7 +249,7 @@ function resetBoard() {
 	reported = false;
 	$("#text").value = "";
 	lastLog = null;
-	observerSeat = 0;
+	observerReset();
 	chatTab = "chat";
 	for (const tab of document.querySelectorAll("[data-tab]")) tab.setAttribute("aria-pressed", String(tab.dataset.tab === "chat"));
 	log.replaceChildren();
@@ -339,51 +339,120 @@ window.addEventListener("message", e => {
 			break;
 	}
 });
-let observerSeat = 0;
+let observerSeat = 0,
+	observerFilter = 0,
+	observerRound = -1,
+	observerLimit = 36;
+const traceSource = t => (t.via === "模型" ? 0 : t.fallback ? 1 : 2);
+const roundLabel = n => (n ? "第 " + Number(n) + " 轮" : "选将");
+function observerReset() {
+	observerSeat = 0;
+	observerFilter = 0;
+	observerRound = -1;
+	observerLimit = 36;
+}
+function observerEntry(t, g) {
+	const who = n => n + " 号 " + (g.board[n - 1]?.short || "");
+	const source = traceSource(t);
+	const estimates = Object.entries(t.guesses || {})
+		.map(([n, row]) => {
+			const [role, pct] = Object.entries(row).sort((a, b) => b[1] - a[1])[0] || [];
+			return "<span>" + esc(n) + "号 " + esc(roles[role]?.[0]) + " " + esc(pct) + "%</span>";
+		})
+		.join("");
+	const title = (t.card ? t.card + " → " : "") + t.action;
+	const fallback = t.fallback === "预算保护，转本地" ? "预计超过本局预算，未发出请求" : t.fallback;
+	const sourceName = source === 0 ? (t.model || "模型") + (t.ms ? " · " + Number(t.ms) + " ms" : "") : source === 1 ? "回退到本地" : "本地规则";
+	const comparison = (t.scores || []).map(([name, n]) => "<div><span>" + esc(name) + "</span><b>" + Number(n) + "</b></div>").join("");
+	return `<article data-source="${source}" data-record="${t.seat}-${Number(t.at)}">
+		<div class="pd-who"><strong>${esc(who(t.seat))}</strong><small>${roundLabel(t.round)}</small></div>
+		<small class="pd-origin">${esc(sourceName)}</small>
+		<h4>${esc(title)}</h4>
+		${t.prompt && !["出牌阶段", "请选择武将"].includes(t.prompt) ? "<small>" + esc(t.prompt) + "</small>" : ""}
+		${fallback ? '<p class="pd-blocked">' + esc(fallback) + "</p>" : ""}
+		${t.reason ? "<p>" + esc(t.reason) + "</p>" : source === 0 ? "<small>模型未附战术说明</small>" : ""}
+		${t.alternative ? "<p>备选　" + esc(t.alternative) + (t.tradeoff ? " · " + esc(t.tradeoff) : "") + "</p>" : ""}
+		${t.say ? "<p>发言　" + esc(t.say) + "</p>" : ""}
+		${t.plan ? "<p>计划　" + esc(t.plan) + "</p>" : ""}
+		${t.target ? "<p>集火意向　" + esc(who(t.target)) + "</p>" : ""}
+		${t.suspect ? "<p>疑似反贼　" + esc(who(t.suspect)) + "</p>" : ""}
+		${comparison ? '<div class="pd-scores">' + comparison + "</div>" : ""}
+		${estimates ? '<details><summary>本地身份估计</summary><div class="pd-estimates">' + estimates + "</div></details>" : ""}
+		${t.options ? "<details><summary>候选操作</summary>" + esc(t.options.join(" · ")) + "</details>" : ""}
+	</article>`;
+}
+// 默认跨座位看模型结果。调用次数还包括聊天和失败请求，不能作为模型落子的次数。
 function showObserver(g) {
 	const live = !g.report;
 	const traces = g.traces || [];
 	const meter = g.usage;
-	const focus = observerSeat || (state.roster[g.acting - 1]?.bot ? g.acting : traces.map((list, i) => [i + 1, list.at(-1)?.at || 0]).sort((a, b) => b[1] - a[1])[0]?.[0]) || 1 + state.roster.findIndex(x => x.bot) || 1;
-	const history = traces[focus - 1] || [];
-	const u = meter?.seats?.[focus - 1];
-	const key = JSON.stringify(["observe", focus, observerSeat, meter, history.length, history.at(-1)?.at, !!g.traces, live, g.board[focus - 1]?.name]);
+	if (!live && observerSeat === -1) observerSeat = 0;
+	const focus = observerSeat === -1 ? g.acting || 0 : observerSeat;
+	const key = JSON.stringify(["observe", live, !!g.traces, observerSeat, focus, observerFilter, observerRound, observerLimit, meter, g.observation?.counts, traces.map(l => [l.length, l.at(-1)?.at]), g.drafting]);
 	if (lastLog === key) return;
 	lastLog = key;
-	const previous = log.querySelector(".pd-observation");
-	const scroll = previous?.dataset.seat === String(focus) ? log.scrollTop : 0;
-	const cards = history
-		.slice()
-		.reverse()
-		.map(t => {
-			const estimates = Object.entries(t.guesses || {})
-				.map(([n, row]) => {
-					const [role, pct] = Object.entries(row).sort((a, b) => b[1] - a[1])[0];
-					return "<span>" + esc(n) + "号 " + esc(roles[role]?.[0]) + " " + esc(pct) + "%</span>";
-				})
-				.join("");
-			return `<article><small>${t.round ? "第 " + Number(t.round) + " 轮" : "选将"}　${esc(t.model || t.via)} · ${Number(t.ms)} ms</small>
-			<h4>${esc(t.action)}</h4>${t.prompt ? "<small>" + esc(t.prompt) + "</small>" : ""}
-			${t.reason ? "<p>" + esc(t.reason) + "</p>" : ""}
-			${t.fallback ? "<p>转本地 · " + esc(t.fallback) + "</p>" : ""}
-			${t.plan ? "<p>后续计划　" + esc(t.plan) + "</p>" : ""}
-			${t.target ? "<p>集火 " + Number(t.target) + " 号</p>" : ""}
-			${t.suspect ? "<p>怀疑 " + Number(t.suspect) + " 号是反贼</p>" : ""}
-			${estimates ? '<details><summary>本地身份估计</summary><div class="pd-estimates">' + estimates + "</div></details>" : ""}
-			${t.options ? "<details><summary>候选操作</summary>" + esc(t.options.join(" · ")) + "</details>" : ""}</article>`;
-		})
+	const scope = [focus, observerSeat, observerFilter, observerRound].join("/");
+	const same = log.querySelector(".pd-observation")?.dataset.scope === scope;
+	const scroll = same ? log.scrollTop : 0;
+	const previouslyOpen = same ? new Set([...log.querySelectorAll("article details[open]")].map(x => x.closest("article").dataset.record + x.querySelector("summary").textContent)) : new Set();
+	const all = traces.flatMap((list, i) => list.map(t => ({ ...t, seat: i + 1 }))).sort((x, y) => y.at - x.at);
+	const scoped = all.filter(t => (!focus || t.seat === focus) && (observerRound < 0 || t.round === observerRound));
+	const counts =
+		live && g.observation
+			? g.observation.counts.reduce((totals, row, i) => totals.map((v, j) => v + (!focus || focus === i + 1 ? row[j] : 0)), [0, 0, 0])
+			: scoped.reduce(
+					(sum, t) => {
+						sum[traceSource(t)]++;
+						return sum;
+					},
+					[0, 0, 0]
+				);
+	const shown = scoped.filter(t => traceSource(t) === observerFilter);
+	const latest = all.find(t => traceSource(t) === 0);
+	const used = meter?.input + meter?.output;
+	const budget = edit.config?.budget;
+	const unlimited = meter?.unlimited ?? edit.config?.unlimited;
+	const mode = edit.config?.mode;
+
+	const hitBudget = /预算/.test(meter?.reason || "") || all.some(t => /预算/.test(t.fallback));
+	const header = `<div class="pd-who"><strong>AI 观察</strong><small>${live ? "本局" : "赛后"} · ${esc({ local: "仅本地", hybrid: "混合", deep: "更多模型操作" }[mode])}</small></div>`;
+	const meta = meter ? `<small>接口请求 ${meter.calls} 次（含聊天） · 失败 ${meter.errors} 次<br>${used.toLocaleString()}${!unlimited && budget != null ? " / " + Number(budget).toLocaleString() : ""} tokens · 约 ¥${meter.cost.toFixed(2)}${unlimited ? "<br>单局预算不限" : ""}${meter.spoken != null ? " · AI 发言 " + Number(meter.spoken) + " 条" : ""}</small>` : "";
+	if (!g.traces) {
+		log.innerHTML = '<section class="pd-observation">' + header + meta + "<p>" + (g.drafting && state.watch ? "选齐武将后显示决策。" : "真人参战，结算后开放决策记录和身份估计。") + "</p></section>";
+		return;
+	}
+	const filters = ["模型", "回退", "常规本地"].map((label, i) => b("observeSource", label + " " + counts[i], i, observerFilter === i ? "selected" : "")).join("");
+	const seats = Object.fromEntries(g.board.map((p, i) => [i + 1, i + 1 + " 号 " + (p.short || state.roster[i].name)]));
+	const rounds = Object.fromEntries([...new Set(all.map(t => t.round))].map(n => [n, roundLabel(n)]));
+	const seatPicker = '<select id="observe-seat" aria-label="按座位筛选">' + options({ 0: "全桌", ...seats, ...(live ? { "-1": "跟随行动" } : {}) }, String(observerSeat)) + "</select>";
+	const roundPicker = live ? "" : '<select id="observe-round" aria-label="按轮次筛选"><option value="-1">全部轮次</option>' + options(rounds, String(observerRound)) + "</select>";
+	const empty = observerFilter === 0 ? (mode === "local" ? "此局设为仅本地，未启用模型。" : state.info?.hasKey === false && !edit.config?.url?.startsWith("http://") && !latest ? "本机没有配置模型密钥。" : counts[1] ? "没有模型决策。点「回退」查看原因。" : "没有匹配的模型决策。") : "此范围没有相应记录。";
+	const status = [latest ? "最近一次模型决策在" + roundLabel(latest.round) : "", hitBudget ? "已触发预算保护" : ""].filter(Boolean).join(" · ");
+	const cards = shown
+		.slice(0, observerLimit)
+		.map(t => observerEntry(t, g))
 		.join("");
-	log.innerHTML = `<section class="pd-observation" data-seat="${focus}">
-		<h3>AI 观察　<small>${live ? "本局" : "赛后"}</small></h3>
-		<small>${meter ? usage(meter) : ""}</small>
-		<div class="pd-seats">${state.roster.map((s, i) => b("observeSeat", i + 1 + "号", i + 1, i + 1 === focus ? "selected" : "")).join("")}</div>
-		${live ? b("observeSeat", observerSeat ? "跟随行动" : "正在跟随", 0, "pd-follow") : ""}
-		<strong>${esc(state.roster[focus - 1].name)}　${esc(g.board[focus - 1].short)}</strong>
-		<p>${u ? u.calls + " 次调用 · " + u.tokens + " tokens" : ""}</p>
-		${!g.traces ? "<p>" + (g.drafting && state.watch ? "选将结束后显示决策。" : "对局中只展示用量。结算后可按座位查看决策，避免泄露身份和手牌。") + "</p>" : cards || "<p>该座位暂无 AI 决策。</p>"}
-		</section>`;
+	log.innerHTML = `<section class="pd-observation" data-scope="${scope}">
+		${header}${meta}
+		${status ? '<p class="pd-recap">' + esc(status) + "</p>" : ""}
+		<div class="pd-filters">
+			<div class="pd-sources">${filters}</div>
+			<div class="pd-picks">${seatPicker}${roundPicker}</div>
+		</div>
+		${live ? "<small>" + (g.observation ? "累计次数 · 每座每类最近 8 条" : "当前仅有近期记录，结算后可看全部") + "</small>" : ""}
+		${cards || '<p class="empty">' + esc(empty) + "</p>"}
+		${shown.length > observerLimit ? b("observeMore", "再看较早的记录") : ""}
+	</section>`;
+	for (const el of log.querySelectorAll("article details")) if (previouslyOpen.has(el.closest("article").dataset.record + el.querySelector("summary").textContent)) el.open = true;
 	log.scrollTop = scroll;
 }
+log.addEventListener("change", event => {
+	if (event.target.id === "observe-seat") observerSeat = Number(event.target.value);
+	else if (event.target.id === "observe-round") observerRound = Number(event.target.value);
+	else return;
+	observerLimit = 36;
+	messages(state.game);
+});
 function messages(g) {
 	$("#talk").hidden = state.watch || !!g.report || chatTab === "observe";
 	if (chatTab === "observe" && state.host) {
@@ -466,10 +535,10 @@ function render() {
 	}
 }
 function usage(u) {
-	return `模型 ${u.calls} 次 · ${u.input + u.output} tokens · 估算 ¥${u.cost.toFixed(3)} ${u.errors ? " · 失败 " + u.errors : ""} ${esc(u.reason)}`;
+	return `${u.unlimited ? "单局预算不限 · " : ""}模型 ${u.calls} 次 · ${u.input + u.output} tokens · 估算 ¥${u.cost.toFixed(3)} ${u.errors ? " · 失败 " + u.errors : ""} ${esc(u.reason)}`;
 }
 function modelLabel() {
-	return edit.config.mode === "local" || (!state.info.hasKey && !edit.config.url.startsWith("http://")) ? "本地 AI" : esc(edit.config.model);
+	return edit.config.mode === "local" || (!state.info.hasKey && !edit.config.url.startsWith("http://")) ? "本地 AI" : esc(edit.config.model) + (edit.config.unlimited ? " · 单局预算不限" : "");
 }
 function poolOptions() {
 	return Object.fromEntries(edit.pool.map(k => [k, edit.heroes[k]]));
@@ -483,27 +552,88 @@ function describe(e) {
 		t = e.to ? " → " + e.to + " 号" : "";
 	return a + ({ draw: " 摸了 " + e.amount + " 张牌", give: " 交给 " + e.to + " 号 " + e.amount + " 张牌", chat: "　" + e.text, start: " 担任主公", phase: " 的回合", useCard: " 使用 " + e.text + t, respond: " 打出 " + e.text, harvest: " 亮出五谷丰登 " + (e.faces || []).map(c => c.label).join("、"), harvestPick: " 领取 " + e.text, link: " " + e.text, turnOver: " " + e.text, useSkill: " 发动 " + e.text + t, damage: " 造成 " + e.amount + " 点伤害" + t, recover: " 回复 " + e.amount + " 点体力" + t, dying: " 濒死", die: " 阵亡", discard: " 弃置 " + e.text, showCards: " 展示 " + e.text, judge: " 判定 " + e.text }[e.kind] || "");
 }
+// 复盘网页只包含已结算的记录。用静态内容和原生折叠控件，离线阅读无需启动服务。
+function reviewPage(data) {
+	const { aiReview, report, usage: u, traces } = data;
+	const board = aiReview.seats.map(s => ({ short: s.hero }));
+	const who = n => (n ? n + " 号 " + (board[n - 1]?.short || "") : "全桌");
+	const entries = traces.flatMap((list, i) => list.map(t => ({ ...t, seat: i + 1 }))).sort((a, b) => a.at - b.at);
+	const decisions = entries.filter(t => t.via === "模型");
+	const section = (title, items, render, open = false) => `<details ${open ? "open" : ""}><summary>${esc(title)} · ${items.length} 条</summary><section>${items.map(render).join("")}</section></details>`;
+	const card = t => observerEntry(t, { board });
+	const chat = t => {
+		const trigger = data.events[(t.trigger?.at(-1) || 0) - 1];
+		const context = trigger ? who(trigger.from) + " " + (trigger.text || trigger.kind) : t.action;
+		return `<article><div class="pd-who"><strong>${esc(who(t.speaker))}</strong><small>${roundLabel(t.round)}</small></div>
+		<small>${esc(t.source)}　${esc(context)}</small><h4>${esc(t.status || "未完成")}</h4>
+		${t.text ? "<p>「" + esc(t.text) + "」</p>" : ""}
+		${[t.selection, t.purpose, t.fallback]
+			.filter(Boolean)
+			.map(x => "<p>" + esc(x) + "</p>")
+			.join("")}</article>`;
+	};
+	return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';base-uri 'none'">
+	<title>牌搭子 · AI 复盘</title><style>
+	body{margin:0;background:#191d19;color:#efe8d9;font:16px/1.6 "Microsoft YaHei",sans-serif}
+	main{max-width:1120px;margin:auto;padding:24px 5vw 70px}h1,h4,summary{color:#f3d29a}h4{margin:8px 0;font-size:18px}
+	summary{cursor:pointer}main>details>summary{padding:13px 0;border-top:1px solid #514833}
+	section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:12px;margin-bottom:16px}
+	article{border:1px solid #514c3e;border-radius:10px;background:#292923;padding:15px;overflow-wrap:anywhere}
+	article[data-source="0"]{background:#24332c;border-color:#476553}
+	.pd-who,.pd-scores div{display:flex;justify-content:space-between;gap:8px}
+	small,.pd-estimates,.pd-scores{color:#cdbda2;font-size:13px}.pd-estimates span{display:inline-block;margin-right:12px}
+	p{margin:8px 0 12px}strong{color:#aedbbe}</style></head><body><main>
+	<h1>牌搭子 · AI 复盘</h1><p>${esc(report.summary)}　·　${Number(report.rounds)} 轮</p>
+	<p>${u.calls} 次模型请求，含 ${u.chatCalls} 次单独的发言判断及回复请求。AI 共发言 ${u.spoken} 条。用量 ${u.input + u.output} tokens，估算 ¥${u.cost.toFixed(3)}。</p>
+	<p>记录展示模型的简短战术说明、意向与实际选择。候选评分和身份概率来自本地规则，计划可能随牌局改变。</p>
+	${section("模型决策", decisions, card, true)}
+	${section("发言与沉默", aiReview.conversation, chat)}
+	${section(
+		"回退到本地",
+		entries.filter(t => t.fallback),
+		card
+	)}
+	<h2>按座位查全部决策</h2>
+	${aiReview.seats
+		.map((s, i) =>
+			section(
+				who(i + 1) + " · " + s.name + " · " + s.role,
+				entries.filter(t => t.seat === i + 1),
+				card
+			)
+		)
+		.join("")}
+	</main></body></html>`;
+}
 function results(r) {
-	return `<section class="result"><div class="bar"><h2>${esc(r.summary)}</h2>${state.host ? b("observer", "AI 观察") + b("export", "导出复盘") : ""}</div><table><tr>${["座位", "身份", "回合", "存活轮", "伤害", "受伤", "回复", "技能", "猜身份", "AI 用时", "将胜/场", "身份胜/场"].map(t => "<th>" + t + "</th>").join("")}</tr>${r.stats.map(s => `<tr>${[s.seat + " " + s.name, roles[s.role], s.turns, s.life, s.damage, s.taken, s.heal, s.skills, s.accuracy + "%", s.ms + "ms", ...[s.hero, s.role].map(k => r.totals[k].wins + "/" + r.totals[k].games)].map(t => "<td>" + esc(t) + "</td>").join("")}</tr>`).join("")}</table></section>`;
+	return `<section class="result"><div class="bar"><h2>${esc(r.summary)}</h2>${state.host ? b("observer", "AI 观察") + b("export", "导出复盘 JSON") + b("aiReview", "导出 AI 复盘网页") : ""}</div><table><tr>${["座位", "身份", "回合", "存活轮", "伤害", "受伤", "回复", "技能", "猜身份", "AI 用时", "将胜/场", "身份胜/场"].map(t => "<th>" + t + "</th>").join("")}</tr>${r.stats.map(s => `<tr>${[s.seat + " " + s.name, roles[s.role], s.turns, s.life, s.damage, s.taken, s.heal, s.skills, s.accuracy + "%", s.ms + "ms", ...[s.hero, s.role].map(k => r.totals[k].wins + "/" + r.totals[k].games)].map(t => "<td>" + esc(t) + "</td>").join("")}</tr>`).join("")}</table></section>`;
 }
 const field = (label, key, val, type = "text", extra = "") => `<label>${label}<input id="${key}" type="${type}" value="${esc(val)}" ${extra}></label>`;
 const select = (label, key, items, val) => `<label>${label}<select id="${key}">${options(items, val)}</select></label>`;
 const check = (label, key, val) => `<label><span><input id="${key}" type="checkbox" ${val ? "checked" : ""}> ${label}</span></label>`;
-const numeric = { frequency: "聊天频率 0–100", think: "思考时间（毫秒）", speed: "倍速 0.25–25", timeout: "超时（毫秒）", concurrency: "最大并发", budget: "单局 Token 预算", money: "单局费用预算（元）", inputPrice: "输入单价（元 / 百万）", outputPrice: "输出单价（元 / 百万）" };
+const numeric = { think: "思考时间（毫秒）", speed: "倍速 0.25–25", timeout: "超时（毫秒）", concurrency: "最大并发", budget: "单局 Token 预算", money: "单局费用预算（元）", inputPrice: "输入单价（元 / 百万）", outputPrice: "输出单价（元 / 百万）" };
 const val = k => $("#" + k)?.value;
 function config(tune) {
 	const c = edit.config;
 	const people = state.roster.map((s, i) => (s.bot ? b("mute", (s.mute ? "取消静音 " : "静音 ") + s.name, i) : "")).join("");
 	pop(`<h2>${tune ? "牌桌设置" : "模型与偏好"}</h2><p class="muted">${tune ? usage(state.game.usage || { calls: 0, input: 0, output: 0, cost: 0 }) : "默认本地运行。填写密钥并选混合决策后才调用云端。密钥仅存本机服务进程内存。价格按填写的单价估算。"}</p><div class="fields">
-	${tune ? "" : field("接口 Base URL", "url", c.url) + field("默认模型", "model", c.model) + field("API Key" + (state.info.hasKey ? "（已配置，留空沿用）" : ""), "key", "", "password", 'autocomplete="new-password"') + select("决策模式", "mode", { local: "仅本地", hybrid: "混合 · 关键决策", deep: "更多操作交给模型" }, c.mode) + check("清除已有密钥", "clearKey", false) + check("跨局记忆", "cross", c.cross) + check("决策摘要附上全部候选操作", "debug", c.debug)}
+	${tune ? "" : field("接口 Base URL", "url", c.url) + field("默认模型", "model", c.model) + field("API Key" + (state.info.hasKey ? "（已配置，留空沿用）" : ""), "key", "", "password", 'autocomplete="new-password"') + select("决策模式", "mode", { local: "仅本地", hybrid: "混合 · 关键决策", deep: "更多操作交给模型" }, c.mode) + check("清除已有密钥", "clearKey", false) + check("不限单局 Token 和费用（持续生效，按实际用量计费）", "unlimited", c.unlimited) + check("跨局记忆", "cross", c.cross) + check("决策摘要附上全部候选操作", "debug", c.debug)}
 	${Object.entries(numeric)
-		.filter(([k]) => !tune || ["frequency", "speed"].includes(k))
+		.filter(([k]) => !tune || k === "speed")
 		.map(([k, l]) => field(l, k, c[k], "number", 'step="any"'))
 		.join("")}
-	${check("静音全部 AI", "muted", c.muted)}</div><p class="row">${b(tune ? "applyTune" : "save", "应用设置", "", "main")}${b("forget", "清除跨局记忆")}</p>${tune ? '<div class="row">' + people + "</div>" : ""}`);
+	${check("关闭全部 AI 发言", "muted", c.muted)}</div><p class="row">${b(tune ? "applyTune" : "save", "应用设置", "", "main")}${b("forget", "清除跨局记忆")}</p>${tune ? '<div class="row">' + people + "</div>" : ""}`);
+	if (!tune) {
+		const syncLimits = () => {
+			for (const k of ["budget", "money"]) $("#" + k).disabled = $("#unlimited").checked;
+		};
+		$("#unlimited").onchange = syncLimits;
+		syncLimits();
+	}
 }
 function showPerson(p = edit.people[0]) {
-	pop(`<h2>玩家人格</h2>${select("选择模板", "template", Object.fromEntries(edit.people.map(x => [x.name, x.name])), p.name)}<div class="fields">${field("人格名称（改名即新增）", "personName", p.name)}${field("口头禅", "line", p.line)}${field("风险偏好 1–10", "risk", p.risk, "number")}${field("健谈程度 1–10", "talkLevel", p.talk, "number")}<label class="wide">性格与战术<textarea rows="4" id="bio">${esc(p.style)}</textarea></label></div>${b("savePerson", "保存人格", "", "main")}`);
+	pop(`<h2>玩家人格</h2>${select("选择模板", "template", Object.fromEntries(edit.people.map(x => [x.name, x.name])), p.name)}<div class="fields">${field("人格名称（改名即新增）", "personName", p.name)}${field("风险偏好 1–10", "risk", p.risk, "number")}${field("健谈程度 1–10", "talkLevel", p.talk, "number")}<label class="wide">性格与战术<textarea rows="4" id="bio">${esc(p.style)}</textarea></label></div>${b("savePerson", "保存人格", "", "main")}`);
 	$("#template").onchange = () => showPerson(edit.people.find(q => q.name === val("template")));
 }
 function profile(i) {
@@ -540,14 +670,22 @@ function command(type, i) {
 			localStorage.setItem("pd-voice", localStorage.getItem("pd-voice") === "on" ? "off" : "on");
 			render();
 			break;
+		case "aiReview":
+			if (d.host && g?.report) send("export", { format: "html" });
+			break;
 		case "observer":
 			if (!d.host) return;
 			modal.close();
 			if (aside.classList.contains("fold")) toggleChat();
 			$('[data-tab="observe"]').click();
 			break;
-		case "observeSeat":
-			observerSeat = i;
+		case "observeSource":
+			observerFilter = i;
+			observerLimit = 36;
+			messages(g);
+			break;
+		case "observeMore":
+			observerLimit += 36;
 			messages(g);
 			break;
 		case "talkPanel":
@@ -614,7 +752,7 @@ function command(type, i) {
 			const data = { ...c, muted: $("#muted").checked };
 			for (const k of Object.keys(numeric)) if ($("#" + k)) data[k] = Number(val(k));
 			if (type === "save") {
-				Object.assign(data, { model: val("model"), url: val("url"), mode: val("mode"), debug: $("#debug").checked, cross: $("#cross").checked });
+				Object.assign(data, { model: val("model"), url: val("url"), mode: val("mode"), unlimited: $("#unlimited").checked, debug: $("#debug").checked, cross: $("#cross").checked });
 				send("save", { config: data, key: val("key"), clearKey: $("#clearKey").checked });
 				$("#key").value = "";
 			} else send("tune", data);
@@ -638,7 +776,7 @@ function command(type, i) {
 			showPerson();
 			break;
 		case "savePerson":
-			send("persona", { value: { name: val("personName"), line: val("line"), risk: +val("risk"), talk: +val("talkLevel"), style: val("bio") } });
+			send("persona", { value: { name: val("personName"), risk: +val("risk"), talk: +val("talkLevel"), style: val("bio") } });
 			modal.close();
 			break;
 		case "edit":

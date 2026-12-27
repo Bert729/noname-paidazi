@@ -2,7 +2,8 @@ import { execSync } from "node:child_process";
 import fs from "node:fs/promises";
 
 execSync("pnpm -F noname... build", { stdio: "inherit" });
-execSync('pnpm -F "./packages/extension/**" build', { stdio: "inherit" });
+// 牌搭子直接运行源码，只有声明了 build 的扩展需要额外打包。
+execSync('pnpm -F "./packages/extension/**" run --if-present build', { stdio: "inherit" });
 
 console.log("合并打包结果");
 await fs.rm("dist", { recursive: true, force: true });

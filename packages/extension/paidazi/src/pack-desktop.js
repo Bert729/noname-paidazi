@@ -72,7 +72,7 @@ if (existsSync(keyPath)) {
 if (existsSync(join(out, "tools/cloudflared.exe"))) add("output/tools/cloudflared.exe");
 data("启动牌搭子.cmd", readFileSync(join(root, "启动牌搭子.cmd"), "utf8").replace("node packages", '"runtime\\node.exe" packages').replace(/\r?\n/g, "\r\n"));
 data("工具/停止牌搭子.cmd", readFileSync(join(root, "工具/停止牌搭子.cmd"), "utf8").replace("node packages", '"runtime\\node.exe" packages').replace(/\r?\n/g, "\r\n"));
-data("使用说明.txt", "\uFEFF无名杀 · 牌搭子　" + version + "\r\n\r\n双方都解压到自己的电脑，双击「启动牌搭子.cmd」，请保留窗口。需要 Windows x64 和 Chrome 或 Edge。\r\n点「联机」，房主选「做主机」，创建房间，开启公网或局域网邀请，复制链接给好友。\r\n好友选「加入房间」，粘贴完整邀请（包括 # 后的内容），输入昵称，入座并准备。\r\n只连接信任的房主。启用模型时，公开牌局和聊天会发送给房主选用的服务。请勿转发本地设置。\r\n如需退出，可运行「工具」中的停止牌搭子。\r\n项目基于 https://github.com/libnoname/noname ，对应修改版源码可向房主索取。\r\n");
+data("使用说明.txt", "\uFEFF无名杀 · 牌搭子　" + version + "\r\n\r\n双方都解压到自己的电脑，双击「启动牌搭子.cmd」，请保留窗口。需要 Windows x64 和 Chrome 或 Edge。\r\n点「联机」，房主选「做主机」，创建房间，开启公网或局域网邀请，复制链接给好友。\r\n好友选「加入房间」，粘贴完整邀请（包括 # 后的内容），输入昵称，入座并准备。\r\n只连接信任的房主。启用模型时，公开牌局和聊天会发送给房主选用的服务。请勿转发本地设置。\r\n如需退出，可运行「工具」中的停止牌搭子。\r\n项目基于 https://github.com/libnoname/noname ，修改版源码与更新说明见 https://github.com/Bert729/noname-paidazi 。\r\n");
 patch.addBuffer(Buffer.from("\uFEFF牌搭子 " + version + "\r\n仅适用于已安装「无名杀-牌搭子联机版」的 Windows 电脑。旧轻量好友端需要换完整包。\r\n请先运行原目录的「工具/停止牌搭子.cmd」，结束旧服务。将本包解压到原启动牌搭子.cmd 所在目录，合并 apps、packages 并覆盖同名文件，然后重新启动。房主需要重新填写手动输入的模型密钥。\r\n"), "更新说明.txt");
 patch.end();
 archive.end();

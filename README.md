@@ -1,4 +1,32 @@
-<h1 align="center">无名杀</h1>
+# 无名杀 · 牌搭子联机版
+
+基于 [libnoname/noname v1.11.7](https://github.com/libnoname/noname/tree/v1.11.7) 的个人修改版，沿用 [GPL-3.0](./LICENSE)。军争八人场支持好友联机、AI 补位和观战，包含自定义将池、自制关羽和赵云。默认的本地 AI 无需模型密钥。
+
+## 第一次玩（Windows x64）
+
+1. 安装 [Git for Windows](https://git-scm.com/download/win) 和 [Node.js](https://nodejs.org/)（推荐 24 LTS，含 npm），准备好 Edge 或 Chrome。
+2. 在想存放游戏的文件夹中打开终端，执行下面这条命令。首次下载包含无名杀本体和资源，建议留出几 GB 磁盘空间。
+
+   ```powershell
+   git clone --depth 1 https://github.com/Bert729/noname-paidazi.git
+   ```
+
+3. 进入新建的 `noname-paidazi` 文件夹，双击 **[启动牌搭子.cmd](./启动牌搭子.cmd)**。首次启动需联网安装依赖并构建本体，完成后会自动打开浏览器。游玩期间保留命令窗口。
+4. 在模式列表点「联机」。房主选「做主机」，创建房间并发出邀请。好友选「加入房间」，粘贴完整邀请链接（含 `#` 后的部分），入座并准备。
+
+## 以后更新
+
+双方结束对局并运行 [工具/停止牌搭子.cmd](./工具/停止牌搭子.cmd)，然后各自双击 **[更新并启动.cmd](./更新并启动.cmd)**。脚本用 `git pull --ff-only` 拉取当前仓库的 main 分支，按需安装依赖和构建，保留 `output/paidazi/` 下的本机设置。平时直接启动即可。习惯用 Git 的玩家也可以手动拉取再启动。
+
+- **以前收到过压缩包**　请在新文件夹克隆一次。旧压缩包和 GitHub 的 Download ZIP 都不含 Git 历史，无法直接拉取。不要将旧包解压到新目录。
+- **异地开房**　源码版未附带隧道程序。只有需要公网邀请的房主要准备 [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)，放在 `output/tools/cloudflared.exe` 或加入 PATH。加入房间和局域网联机不需要它。
+- **配置与隐私**　只把房间邀请私发给同桌玩家。不要共享整个 `output/`。开启外部模型前请告知同桌玩家，模型服务会收到 AI 可见的牌局信息与聊天。
+
+详见 [牌搭子联机说明](./packages/extension/paidazi/README.md) 和 [将池与梯度表](./docs/tiers.html)。
+
+---
+
+<h1 align="center">无名杀（上游项目说明）</h1>
 
 <p align="center">
   <a href="https://github.com/libnoname/noname/actions/workflows/build.yml"><img alt="构建状态" src="https://img.shields.io/github/actions/workflow/status/libnoname/noname/build.yml?branch=main&style=flat-square"></a>

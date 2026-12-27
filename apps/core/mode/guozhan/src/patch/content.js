@@ -591,7 +591,7 @@ export const chooseCharacterOLContent = async (event, _trigger, _player) => {
 	/** @type {Record<string, Character>} */
 	const pack = Reflect.get(lib.characterPack, "mode_guozhan");
 	const characterList = Object.keys(pack).filter(character => {
-		return !character.startsWith("gz_shibing") && !get.is.jun(character) && !lib.config.guozhan_banned?.includes(character);
+		return !character.startsWith("gz_shibing") && !get.is.jun(character) && !lib.filter.characterDisabled(character, pack, "ignoreForibidden");
 	});
 	Reflect.set(_status, "characterlist", characterList.slice(0));
 	Reflect.set(_status, "yeidentity", []);

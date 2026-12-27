@@ -130,7 +130,8 @@ export default function vitePluginJIT(importMap: Record<string, string> = {}): P
 		transformIndexHtml(html) {
 			if (!isBuild) return;
 			return {
-				html,
+				// Vite 可能为 external 模块额外输出裸路径的入口标签。浏览器只对 import 解析 importmap。
+				html: html.replace(/<script type="module" crossorigin src="vue"><\/script>/g, ""),
 				tags: [
 					{
 						tag: "script",

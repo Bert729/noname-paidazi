@@ -2904,6 +2904,8 @@ export class Player extends HTMLDivElement {
 		};
 		var player = this;
 		var emotion = ui.create.div("", '<div style="text-align:center"> <img src="' + lib.assetURL + "image/emotion/throw_emotion/" + name + '1.png"> </div>', game.chess ? ui.chess : ui.window);
+		// 动画覆盖武将时，连续按键仍需识别鼠标指向的角色。
+		emotion.style.pointerEvents = "none";
 		emotion.style.width = "60px";
 		emotion.style.height = "60px";
 		var width = emotion.offsetWidth / 2;

@@ -1,5 +1,6 @@
 import { menuContainer, popupContainer, updateActive, setUpdateActive, updateActiveCard, setUpdateActiveCard, menux, menuxpages, menuUpdates, openMenu, clickToggle, clickSwitcher, clickContainer, clickMenuItem, createMenu, createConfig } from "../index.js";
 import { ui, game, get, ai, lib, _status } from "noname";
+import { isLocalCharacterAllowed } from "@/init/localBans.js";
 
 export const characterPackMenu = function (connectMenu) {
 	/**
@@ -307,7 +308,7 @@ export const characterPackMenu = function (connectMenu) {
 								var listx = lib.characterSort[mode][this._link.config._name];
 								if (bool) {
 									for (var i = 0; i < listx.length; i++) {
-										banned.remove(listx[i]);
+										if (isLocalCharacterAllowed(listx[i])) banned.remove(listx[i]);
 									}
 								} else {
 									for (var i = 0; i < listx.length; i++) {

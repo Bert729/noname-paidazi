@@ -7201,6 +7201,7 @@ export const Content: Record<string, ContentFuncByAll | ContentFuncsByAll> = {
 			const target = event.target;
 			game.broadcastAll(() => ui.arena.classList.add("thrownhighlight"));
 			game.addVideo("thrownhighlight1");
+			if (event.overlapRevealDelay) event.compareRevealedAt = performance.now();
 			player.$compare(event.card1, event.compareWithCardPile ? player : target, event.card2);
 		},
 		async (event, trigger, player) => {
@@ -7226,7 +7227,11 @@ export const Content: Record<string, ContentFuncByAll | ContentFuncsByAll> = {
 			event.trigger("compare");
 		},
 		async (event, trigger, player) => {
-			game.delay(0, lib.config.game_speed == "vvfast" ? 4000 : 1500);
+			// 可选地将亮牌时的交互时间计入动画等待。极速模式下 game.delay 会把时长缩至三分之一。
+			const fast = lib.config.game_speed === "vvfast";
+			const elapsed = event.compareRevealedAt == null ? 0 : performance.now() - event.compareRevealedAt;
+			const remaining = (fast ? 4000 : 1500) - elapsed * (fast ? 3 : 1);
+			if (remaining > 0) game.delay(0, remaining);
 		},
 		async (event, trigger, player) => {
 			event.result = {

@@ -1,0 +1,602 @@
+// 访客和房主都只渲染各自能看到的牌面。结算、过滤和合法操作由房主的唯一引擎负责。
+import { lib, game, ui, get, _status } from "/noname.js";
+import { boot } from "/noname/init/index.js";
+import "/_virtual/index.js";
+const notify = (type, data = {}) => parent.postMessage({ type, ...data }, location.origin);
+const clean = s => String(s ?? "").replace(/[<>]/g, "");
+let state, players, layoutSeat, lastSeq, currentTicket, activeDialog, statusLine, phaseLine, systemKey, lastHand, lastTurn;
+const cardNodes = [],
+	controls = [],
+	offered = new Set(),
+	bubbles = new Map();
+const player = n => players[(n - layoutSeat + 8) % 8];
+const names = ["flower", "egg", "wine", "shoe"];
+const bySeat = node => Number(node?.closest?.("[data-pd-seat]")?.dataset.pdSeat);
+function hero(id, meta, label, skills = []) {
+	if (!id) return;
+	const ids = skills.map((info, i) => {
+		const key = "pd_" + id + "_" + i;
+		const [name, ...desc] = info.split(" · ");
+		lib.translate[key] = clean(name);
+		lib.translate[key + "_info"] = clean(desc.join(" · "));
+		lib.skill[key] ??= {};
+		return key;
+	});
+	lib.translate[id] = clean(meta.short || label);
+	lib.character[id] = get.convertedCharacter({ sex: meta.sex || "male", group: meta.group || "qun", hp: meta.max || meta.hp || 4, skills: ids, img: "image/character/" + id + (id.startsWith("bert_") ? ".svg" : ".jpg") });
+	return ids;
+}
+function makeCard(c, parent) {
+	const card = ui.create.card(parent, "noclick", true);
+	card.init([c.suit || "none", c.point ?? 0, c.name, c.nature || undefined]);
+	card.title = [c.label, lib.translate[c.name + "_info"]].filter(Boolean).map(clean).join("\n");
+	return card;
+}
+function area(p, node, cards, isEquip) {
+	const stamp = JSON.stringify(cards);
+	if (node.pdCards === stamp) return;
+	node.pdCards = stamp;
+	node.replaceChildren();
+	for (const c of cards) {
+		const el = makeCard(c);
+		if (isEquip) p.$equip(el);
+		else {
+			node.appendChild(el);
+
+			el.node.background.textContent = get.translation(c.name).slice(0, 1);
+		}
+	}
+}
+function displayPlayer(data) {
+	const p = player(data.n),
+		s = state.roster[data.n - 1];
+	// 只保留当前视角对同一暗身份座位的本地标记，不能把已知身份带到新座位。
+	const guess = p.dataset.pdSeat === String(data.n) && !p.identityShown ? p.node.identity.dataset.color : null;
+	p.dataset.pdSeat = String(data.n);
+	p.playerid = "seat" + data.n;
+	p.nickname = s.name;
+	p.node.nameol.textContent = data.n + " · " + s.name + (s.auto ? "（托管）" : "");
+	p.node.nameol.title = p.node.nameol.textContent;
+	p.node.nameol.classList.add("pd-name");
+	if (data.hero) {
+		if (data.hero !== p.name || p.pdSkills !== data.skills.join("|")) {
+			const ids = hero(data.hero, data, data.name, data.skills);
+			if (data.hero !== p.name) {
+				if (p.name) p.uninit();
+				p.init(data.hero, false);
+			}
+			p.skills = ids;
+			p.pdSkills = data.skills.join("|");
+		}
+		p.group = data.group || p.group;
+		p.node.name.dataset.nature = get.groupnature(p.group);
+		p.hp = data.hp;
+		p.maxHp = data.max;
+		p.hujia = data.armor;
+		area(p, p.node.equips, data.gear, true);
+		area(p, p.node.judges, data.delayed, false);
+		p.$update();
+		p.node.count.textContent = String(data.count);
+		p.node.count.dataset.condition = data.count > 5 ? "higher" : data.count > 2 ? "high" : data.count ? "mid" : "none";
+		game.videoContent.link(p, data.linked);
+		game.videoContent.turnOver(p, data.turned);
+		game.videoContent.jiuNode(p, !!data.wine);
+		p.classList.toggle("pd-wine", !!data.wine);
+		if (data.wine) {
+			p.pdWine ??= ui.create.div(".pd-wine-mark", p);
+			p.pdWine.textContent = data.wine > 1 ? "酒 ×" + data.wine : "酒";
+		} else if (p.pdWine) {
+			p.pdWine.remove();
+			p.pdWine = null;
+		}
+		p.classList.toggle("dead", data.dead);
+		p.classList.toggle("glow_phase", data.n === state.game.turn && !data.dead);
+		if (!p.pdMarks) p.pdMarks = ui.create.div(".pd-marks", p);
+		p.pdMarks.textContent = data.marks.join("　");
+	}
+	const role = state.game.all?.[data.n - 1]?.role || data.role || (data.n === layoutSeat ? state.game.role : "");
+	p.identity = role || "cai";
+	p.identityShown = !!role;
+	p.setIdentity(role || guess || "cai");
+	p.node.identity.classList.toggle("pd-can-mark", !role);
+	p.node.identity.title = role ? get.translation(role + "2") : "点击标记身份，仅自己可见";
+	if (role === "zhu") game.zhu = p;
+	p.classList.toggle("pd-thinking", state.game.acting === data.n || !!state.game.waiting?.includes(data.n));
+}
+function hand(g) {
+	const data = g.hand || g.all?.[layoutSeat - 1]?.hand || [];
+	const stamp = JSON.stringify([layoutSeat, data]);
+	if (lastHand === stamp) return;
+	lastHand = stamp;
+	ui.handcards1.replaceChildren();
+	ui.handcards2.replaceChildren();
+	cardNodes.length = 0;
+	for (const c of data) {
+		const node = makeCard(c, ui.handcards1);
+		node.classList.add("drawinghidden");
+		cardNodes.push(node);
+	}
+	ui.updatehl();
+}
+function action(node, move, index) {
+	node.dataset.choice = String(index);
+	node.dataset.ticket = String(currentTicket);
+	node.classList.add("selectable");
+	node.classList.toggle("selected", !!move.selected);
+	offered.add(node);
+}
+function clearOffers() {
+	for (const node of offered) {
+		delete node.dataset.choice;
+		delete node.dataset.ticket;
+		node.classList.remove("selectable", "selected");
+	}
+	offered.clear();
+	controls.splice(0).forEach(c => c.close());
+	if (activeDialog) {
+		activeDialog.pdDetail?.remove();
+		activeDialog.close();
+		activeDialog = null;
+	}
+	ui.arena.classList.remove("selecting", "choose-character");
+	ui.updatehl();
+}
+function controlsFor(items) {
+	if (!items.length) return;
+	const labels = items.map(([m, i]) => {
+		const id = "pd_action_" + i;
+		lib.translate[id] = clean(m.label);
+		return id;
+	});
+	const panel = ui.create.control(...labels, () => {});
+	controls.push(panel);
+	items.forEach(([move, i], j) => {
+		const el = panel.children[j];
+		if (!el) return;
+		el.textContent = move.label;
+		if (typeof move.info === "string") el.title = move.info;
+		action(el, move, i);
+	});
+}
+function draft(items, g) {
+	ui.arena.classList.add("choose-character");
+	for (const [m] of items) hero(m.key, m.profile, m.label, m.info.split(" / "));
+	const dialog = ui.create.dialog("选择武将　·　" + get.translation(g.role + "2"), [items.map(([m]) => m.key), "character"]);
+	dialog.classList.add("pd-draft");
+	const detail = ui.create.div(".pd-summary", ui.arena);
+	dialog.pdDetail = detail;
+	dialog.buttons.forEach((node, i) => {
+		const [m, index] = items[i];
+		action(node, m, index);
+		const show = () => {
+			const bounds = ui.arena.getBoundingClientRect(),
+				top = dialog.getBoundingClientRect().top;
+			const zoom = bounds.width / ui.arena.offsetWidth;
+			detail.style.bottom = (bounds.bottom - top + 8) / zoom + "px";
+			detail.style.maxHeight = Math.min(165, Math.max(32, (top - 60) / zoom)) + "px";
+			detail.textContent = m.label + "　" + m.info;
+		};
+		node.addEventListener("pointerenter", show);
+		node.addEventListener("focus", show);
+	});
+	activeDialog = dialog;
+}
+let bounty;
+function clearHarvest() {
+	if (!bounty) return;
+	bounty.dialog.close();
+	bounty = null;
+}
+// 沿用本体五谷的亮牌窗口与领取印记。每个人都能看见原牌，只有当前玩家拿到选择编号。
+function showHarvest(g) {
+	const h = g.harvest;
+	if (!h) {
+		clearHarvest();
+		return;
+	}
+	if (bounty?.id !== h.id) {
+		clearHarvest();
+		const dialog = ui.create.dialog(
+			"五谷丰登",
+			h.cards.map(c => makeCard(c)),
+			true
+		);
+		dialog.classList.add("pd-harvest");
+		bounty = { id: h.id, dialog };
+	}
+	const { dialog } = bounty;
+	const picking = g.moves?.some(m => m.info?.harvestIndex != null);
+	dialog.content.firstChild.textContent = "五谷丰登　" + (picking ? "请选择一张牌" : g.acting ? g.acting + "号正在选牌" : h.caption === "五谷丰登" ? "亮牌" : h.caption);
+	for (const [i, node] of dialog.buttons.entries()) {
+		const n = h.owners[i];
+		if (n && !node.dataset.owner) {
+			node.dataset.owner = String(n);
+			game.createButtonCardsetion(n + "号 " + clean(g.board[n - 1].short), node);
+			node.classList.add("pd-taken");
+		}
+	}
+}
+function choices(g) {
+	if (currentTicket === g.ticket) return;
+	clearOffers();
+	currentTicket = g.ticket;
+	if (!currentTicket) return;
+	const items = g.moves.map((m, i) => [m, i]);
+	if (g.event === "chooseCharacter") {
+		draft(items, g);
+		return;
+	}
+	const generic = [],
+		skills = [],
+		other = [];
+	ui.arena.classList.add("selecting");
+	for (const [m, i] of items) {
+		if (m.kind === "target") {
+			action(player(m.key), m, i);
+			continue;
+		}
+		if (m.kind === "card") {
+			const where = m.info.zone;
+			const node = where === "h" ? cardNodes[m.info.index] : where === "e" ? game.me.node.equips.children[m.info.index] : null;
+			if (node) {
+				action(node, m, i);
+				continue;
+			}
+		}
+		if (m.kind === "button" && m.info?.harvestIndex != null && bounty?.dialog.buttons[m.info.harvestIndex]) {
+			action(bounty.dialog.buttons[m.info.harvestIndex], m, i);
+			continue;
+		}
+		if (m.kind === "button" || m.kind === "move" || m.kind === "card") generic.push([m, i]);
+		else (m.kind === "skill" ? skills : other).push([m, i]);
+	}
+	if (generic.length) {
+		const faces = generic.every(([m]) => m.info?.name && lib.card[m.info.name]);
+		const options = faces ? generic.map(([m]) => makeCard(m.info)) : [generic.map(([m]) => clean(m.label)), "textbutton"];
+		activeDialog = ui.create.dialog(clean(g.prompt || "请选择"), options);
+		activeDialog.classList.add("pd-options");
+		activeDialog.buttons.forEach((node, i) => action(node, ...generic[i]));
+	}
+	controlsFor(skills);
+	controlsFor(other);
+	ui.updatehl();
+	ui.updatec();
+}
+function system() {
+	const key = JSON.stringify([state.buttons, state.watch]);
+	if (systemKey === key) return;
+	systemKey = key;
+	ui.system1.replaceChildren();
+	ui.system2.replaceChildren();
+	for (const [cmd, label] of state.buttons) {
+		const node = ui.create.system(label, () => notify("command", { cmd }), !["auto", "pause", "step", "view", "voice"].includes(cmd));
+		node.dataset.pdCommand = cmd;
+	}
+	ui.create.system("牌堆", () => notify("pile"), true).dataset.pdCommand = "pile";
+	const btn = ui.create.system("聊天", () => notify("chat"), true);
+	btn.dataset.pdCommand = "chat";
+}
+function bubble(n, text, seq) {
+	const p = player(n);
+	bubbles.get(n)?.remove();
+	const node = ui.create.div(".pd-bubble", p);
+	node.textContent = text;
+	node.dataset.seq = seq;
+	bubbles.set(n, node);
+	node.classList.toggle("below", p.getBoundingClientRect().top < node.getBoundingClientRect().height + 55 && p !== game.me);
+	const rect = node.getBoundingClientRect();
+	const dx = Math.min(0, innerWidth - rect.right - 6) + Math.max(0, 6 - rect.left);
+	node.style.marginLeft = dx / game.documentZoom + "px";
+	setTimeout(
+		() => {
+			if (bubbles.get(n) === node) {
+				node.remove();
+				bubbles.delete(n);
+			}
+		},
+		Math.min(7500, 2900 + text.length * 70)
+	);
+}
+let duel, duelTimer, changeTimer;
+function clearDuel() {
+	clearTimeout(changeTimer);
+	clearTimeout(duelTimer);
+	if (!duel) return;
+	duel.label.remove();
+	for (const node of ui.arena.querySelectorAll(":scope > .card.thrownhighlight")) node.remove();
+	ui.arena.classList.remove("thrownhighlight");
+	duel = null;
+}
+function compare(e) {
+	const first = player(e.from),
+		second = e.to ? player(e.to) : first;
+	const a = e.from + "号 " + state.game.board[e.from - 1].name,
+		b = e.to ? e.to + "号 " + state.game.board[e.to - 1].name : "牌堆";
+	if (duel?.id !== e.id) {
+		clearDuel();
+		const label = ui.create.div(".pd-comparison", ui.arena);
+		duel = { id: e.id, label, started: performance.now(), left: e.left.label, right: e.right.label };
+		ui.arena.classList.add("thrownhighlight");
+		first.$compare(makeCard(e.left), second, makeCard(e.right), {});
+		label.textContent = a + "　拼点　" + b;
+		label.dataset.stage = "reveal";
+	}
+	// 本体会延迟翻开右边的牌。技能改变拼点牌时，待第一次翻面完成后才更新对应牌。
+	const age = performance.now() - duel.started;
+	const changed = duel.left !== e.left.label || duel.right !== e.right.label;
+	const result = e.kind === "compareResult";
+	clearTimeout(changeTimer);
+	changeTimer = setTimeout(
+		() => {
+			if (duel?.id !== e.id) return;
+			const nodes = ui.arena.querySelectorAll(":scope > .card.thrownhighlight");
+			[e.left, e.right].forEach((c, i) => {
+				let node = nodes[i];
+				if (!node) return;
+				const key = i ? "right" : "left";
+				if (duel[key] !== c.label) {
+					// $compare 的飞牌是 DOM 副本，没有 Card.init。沿用落点，替换为新牌的原生副本。
+					const replacement = makeCard(c).copy("thrown", "thrownhighlight");
+					replacement.style.left = node.style.left;
+					replacement.style.top = node.style.top;
+					node.replaceWith(replacement);
+					node = replacement;
+					duel[key] = c.label;
+					node.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 350 });
+				}
+				node.classList.remove("infohidden");
+				node.dataset.pdCompare = key;
+			});
+			const score = (e.num1 ?? e.left.point) + "　∶　" + (e.num2 ?? e.right.point);
+			const outcome = !result ? (changed ? "换牌" : "拼点") : !e.winner ? "平局" : e.winner === e.from ? e.from + " 号拼点胜利" : e.to ? e.to + " 号拼点胜利" : "牌堆胜";
+			duel.label.textContent = a + "　" + score + "　" + b + "\n" + outcome;
+			duel.label.dataset.stage = result ? "result" : changed ? "change" : "reveal";
+			if (result) {
+				first.popup(!e.winner ? "平" : e.winner === e.from ? "胜" : "负");
+				if (e.to) second.popup(!e.winner ? "平" : e.winner === e.to ? "胜" : "负");
+				duelTimer = setTimeout(clearDuel, 1750);
+			}
+		},
+		Math.max(0, (result ? 1250 : 950) - age)
+	);
+}
+function sound(e, p) {
+	if (!state.voice) return;
+	const effect = { draw: e.amount > 1 ? "drawx" : "draw", recover: "recover", damage: e.amount > 1 ? "damage2" : "damage", discard: "discard" }[e.kind];
+	let path;
+	if (effect) path = "effect/" + effect;
+	else if (e.played?.name && lib.card[e.played.name]) {
+		const card = e.played;
+		const name = card.name === "sha" && ["fire", "thunder", "ice", "stab"].includes(card.nature) ? "sha_" + card.nature : card.name;
+		path = "card/" + (p.sex === "female" ? "female" : "male") + "/" + encodeURIComponent(name);
+	}
+	if (path) {
+		const audio = new Audio("/audio/" + path + ".mp3");
+		audio.volume = 0.45;
+		audio.play().catch(() => {});
+	}
+}
+function events(g) {
+	const log = g.log;
+	if (g.comparison && lastSeq === undefined) compare(g.comparison);
+	if (!log.length) return;
+	const initial = lastSeq === undefined;
+	for (const e of log) {
+		if (e.seq <= lastSeq) continue;
+		const recent = !initial || (e.seq >= log.at(-1).seq - 1 && Date.now() - e.at < 4500);
+		lastSeq = e.seq;
+		if (!recent || !e.from) continue;
+		const p = player(e.from);
+		if (e.kind.startsWith("compare")) {
+			if (!initial || g.comparison?.id === e.id || e.kind === "compareResult") compare(e);
+			continue;
+		}
+		sound(e, p);
+		if (e.kind === "chat") {
+			bubble(e.from, e.text, e.seq);
+			continue;
+		}
+		if (e.played?.name && lib.card[e.played.name]) {
+			const card = makeCard(e.played);
+			p.$throw(card, 1200, false, false, false);
+			if (e.kind === "respond") p.popup("打出" + get.translation(e.played.name));
+			else if (e.kind === "useCard") {
+				for (const target of e.targets || [e.to]) if (target && target !== e.from) p.line(player(target), "green");
+				if (e.played.name === "jiu") p.popup("酒", "fire");
+			}
+		} else if (e.kind === "damage" && e.to) {
+			const victim = player(e.to);
+			victim.$damage(p);
+			victim.$damagepop(-e.amount, e.nature === "thunder" ? "thunder" : "fire");
+			if (e.nature === "fire") victim.$fire();
+			else if (e.nature === "thunder") victim.$thunder();
+		} else if (e.kind === "link" || e.kind === "turnOver") p.popup(e.text);
+		else if (e.kind === "harvestPick") p.popup("获得" + clean(e.text));
+		else if (e.kind === "recover" && e.to) player(e.to).$damagepop(e.amount, "wood");
+		else if (e.kind === "draw" && e.amount > 0) p.$draw(e.amount, false, null, false);
+		else if (e.kind === "give" && e.to && e.amount > 0) p.$give(e.amount, player(e.to), false, false, false);
+		else if (e.kind !== "harvest" && e.faces?.length) {
+			const cards = e.faces.filter(c => lib.card[c.name]).map(c => makeCard(c));
+			if (!duel && cards.length) p.$throw(cards, 1700, false, false, false);
+			if (e.kind === "judge") p.popup(e.success == null ? "判定" : e.success ? "判定成功" : "判定失败");
+			else if (e.kind === "showCards") p.popup("展示");
+		} else if (e.kind === "dying") p.popup("濒死");
+		else if (e.kind === "die") p.popup("阵亡");
+		else if (e.kind === "useSkill" && e.text) {
+			p.popup(clean(e.text));
+			if (e.to && e.to !== e.from) p.line(player(e.to), "green");
+		}
+	}
+}
+function render(data) {
+	state = data;
+	const g = state.game;
+	if (!g?.board) return;
+	const focus = (state.watch ? state.view : state.seat) || 1;
+	if (focus !== layoutSeat) {
+		clearDuel();
+		clearHarvest();
+		layoutSeat = focus;
+		currentTicket = undefined;
+		clearOffers();
+		for (const el of bubbles.values()) el.remove();
+		bubbles.clear();
+	}
+	system();
+	hand(g);
+	for (const p of g.board) displayPlayer(p);
+	showHarvest(g);
+	choices(g);
+	const seat = state.roster[g.acting - 1];
+	const waiting = g.drafting && !g.acting ? (g.waiting?.length ? "等待 " + g.waiting.length + " 人选将，选齐后亮将" : "正在分配武将") : seat ? seat.name + (!seat.connected && !seat.bot && !seat.auto && g.drafting ? " 等待重连…" : seat.bot || seat.auto || !seat.connected ? " 正在思考…" : " 正在操作…") : "";
+	statusLine.textContent = g.report ? g.report.summary : activeDialog || (bounty && (!g.ticket || g.moves?.some(m => m.info?.harvestIndex != null))) ? "" : g.ticket ? [g.prompt, g.skill].filter(Boolean).join("　") : g.paused ? "已暂停" : waiting;
+	ui.arena.dataset.ticket = String(g.ticket || "");
+	if (lastTurn !== g.turn) {
+		lastTurn = g.turn;
+		_status.currentPhase = g.turn ? player(g.turn) : undefined;
+	}
+	phaseLine.textContent = (state.watch ? (state.view ? state.view + "号视角" : "全身份观战") + "　" : "") + (g.round ? "第" + g.round + "轮　" + (g.phaseName ? g.phaseName + "阶段　" : "") + "牌堆 " + g.left : "选将中");
+	events(g);
+}
+function sendChoice(event) {
+	// 标记身份优先于目标点选。交给原生菜单改徽标，不上报给牌局。
+	const badge = event.target.closest(".player[data-pd-seat] > .identity");
+	if (badge) {
+		event.stopImmediatePropagation();
+		if (!badge.parentNode.identityShown) ui.click.identity.call(badge, event);
+		return;
+	}
+	const node = event.target.closest("[data-choice]");
+	if (node) {
+		event.stopImmediatePropagation();
+		event.preventDefault();
+		notify("act", { index: Number(node.dataset.choice), ticket: Number(node.dataset.ticket) });
+	} else if (event.target.closest(".player") && !event.target.closest(".dialog")) {
+		event.stopImmediatePropagation();
+		const n = bySeat(event.target);
+		if (n) notify("detail", { i: n - 1 });
+	}
+}
+function showPile({ left, cards }) {
+	// 弃牌堆是公开区，独立查看时不能清空正在等待玩家提交的选项。
+	const view = document.createElement("dialog");
+	view.className = "pd-pile";
+	const title = document.createElement("div");
+	title.textContent = "牌堆剩余 " + left + " 张　·　弃牌堆 " + cards.length + " 张";
+	const close = document.createElement("button");
+	close.textContent = "关闭";
+	close.onclick = () => view.close();
+	title.append(close);
+	view.append(title);
+	const faces = document.createElement("section");
+	for (const c of cards.slice().reverse()) makeCard(c, faces);
+	view.append(faces);
+	view.onclose = () => view.remove();
+	view.onclick = e => {
+		if (e.target === view) view.close();
+	};
+	document.body.append(view);
+	view.showModal();
+}
+let cursor;
+function throwAtCursor(index) {
+	if (!state || state.watch || state.game.report || document.querySelector(".pd-pile[open]")) return;
+	const under = cursor && document.elementsFromPoint(cursor.x, cursor.y).find(el => bySeat(el));
+	const n = bySeat(under || document.querySelector(".player[data-pd-seat]:hover"));
+	if (n && n !== state.seat) notify("emotion", { to: n, index });
+}
+function keyboard(e) {
+	if (document.querySelector(".pd-pile[open]")) return;
+	if (!state) return;
+	if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || e.target.closest?.("input,textarea,[contenteditable]")) return;
+	const digit = e.code?.match(/^(?:Numpad|Digit)([1-4])$/)?.[1] || e.key;
+	if (e.key === "Escape") notify("fold");
+	else if (e.key === "Enter") {
+		e.preventDefault();
+		notify("chat", { focus: true });
+	} else if (e.key.toLowerCase() === "a" && !state.watch) notify("command", { cmd: "auto" });
+	else if (/^[1-4]$/.test(digit) && !state.watch) {
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		throwAtCursor(Number(digit) - 1);
+	}
+}
+function setup() {
+	lib.config.right_click = "off";
+	lib.config.card_animation_info = false;
+	lib.config.link_style2 = "chain";
+	lib.config.jiu_effect = true;
+	lib.config.animation = true;
+	game.prepareArena(8);
+	players = game.players.slice();
+	// 对局设置交给外层房间，跳过不适用的本地武将包菜单。
+	ui.create.menu = () => {};
+	lib.init.onfree();
+	ui.system.show();
+	ui.auto?.hide();
+	ui.roundmenu?.hide();
+	window.onkeydown = null;
+	window.addEventListener("keydown", keyboard, true);
+	window.addEventListener(
+		"pointermove",
+		e => {
+			cursor = { x: e.clientX, y: e.clientY };
+		},
+		true
+	);
+	document.documentElement.addEventListener("pointerleave", () => {
+		cursor = null;
+	});
+	window.addEventListener("resize", () => requestAnimationFrame(() => ui.updatehl()));
+	statusLine = ui.create.div(".pd-status", ui.arena);
+	phaseLine = ui.create.div(".pd-phase", ui.window);
+	window.addEventListener("click", sendChoice, true);
+	window.addEventListener(
+		"contextmenu",
+		e => {
+			const candidate = e.target.closest(".pd-draft [data-choice]");
+			const n = bySeat(e.target);
+			if (!candidate && !n) return;
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			if (candidate) notify("inspect", { ticket: currentTicket, index: Number(candidate.dataset.choice) });
+			else notify("detail", { i: n - 1 });
+		},
+		true
+	);
+	window.addEventListener("message", e => {
+		if (e.source !== parent || e.origin !== location.origin) return;
+		if (e.data.type === "state") {
+			const first = !state;
+			try {
+				render(e.data);
+				if (first) notify("painted");
+			} catch (err) {
+				console.error(err);
+				notify("problem", { text: String(err) });
+			}
+		}
+		if (e.data.type === "shortcut" && document.documentElement.matches(":hover")) throwAtCursor(e.data.index);
+		if (e.data.type === "pile" && state) showPile(e.data);
+		if (e.data.type === "emotion" && state) {
+			const { to, from, index } = e.data;
+			player(from).$throwEmotion(player(to), names[index]);
+		}
+	});
+	notify("ready");
+}
+lib.configprefix = "pd_native_";
+// 原生客户端的 10 秒重置提示在远程载入时会遮住仍可操作的房间。
+lib.init.reset = () => notify("slow");
+game.checkFile = (file, cb) => cb(-1);
+game.getFileList = (path, cb) => cb([], []);
+lib.arenaReady.push(() => {
+	lib.config.version = lib.version;
+	lib.init.start = async () => {
+		setup();
+	};
+});
+boot().catch(error => {
+	console.error(error);
+	notify("problem", { text: String(error) });
+});

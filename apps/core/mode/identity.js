@@ -1,5 +1,6 @@
 import { lib, game, ui, get, ai, _status } from "noname";
 import html from "dedent";
+import { choiceCount, contestGroups, lordOnly } from "../noname/init/identityPool.js";
 
 export const type = "mode";
 
@@ -2193,7 +2194,16 @@ export default {
 							list3.push(name);
 						}
 					}
+					// 比赛按表中的红、绿两池发将。未选中的常备主（仅主除外）回到普通将池。
+					const contest = !event.zhongmode && !stratagemMode && !_status.brawl;
+					if (contest) {
+						const pool = contestGroups(event.list, lib.characterReplace);
+						list2.splice(0, list2.length, ...pool.lords);
+						list3.splice(0, list3.length, ...pool.general);
+						event.list = pool.remaining;
+					}
 					const getZhuList = () => {
+						if (contest) return list2.randomGets(4);
 						if (stratagemMode) {
 							list2.sort(lib.sort.character);
 							return list2;
@@ -2234,7 +2244,7 @@ export default {
 					if (_status.brawl && _status.brawl.chooseCharacterFilter) {
 						_status.brawl.chooseCharacterFilter(event.list, getZhuList(), list3);
 					}
-					num = get.config(`choice_${game.me.identity}`);
+					num = (contest && choiceCount[game.me.identity]) || get.config(`choice_${game.me.identity}`);
 					if (event.zhongmode) {
 						num = 6;
 						if (game.me.identity === "zhu" || game.me.identity === "nei" || game.me.identity === "mingzhong") {
@@ -2244,7 +2254,7 @@ export default {
 					if (stratagemMode) {
 						list = event.list.slice(0, num);
 					} else if (game.zhu !== game.me) {
-						event.ai(game.zhu, event.list, getZhuList());
+						event.ai(game.zhu, contest ? list3.slice(0, choiceCount.zhu) : event.list, getZhuList());
 						event.list.remove(get.sourceCharacter(game.zhu.name1));
 						event.list.remove(get.sourceCharacter(game.zhu.name2));
 						if (_status.brawl && _status.brawl.chooseCharacter) {
@@ -2356,16 +2366,17 @@ export default {
 						});
 						delete _status.createControl;
 					};
+					const restrictLord = name => contest && game.me !== game.zhu && lordOnly.has(name);
 					if (lib.onfree) {
 						lib.onfree.push(() => {
-							event.dialogxx = ui.create.characterDialog("heightset");
+							event.dialogxx = ui.create.characterDialog("heightset", restrictLord);
 							if (ui.cheat2) {
 								ui.cheat2.addTempClass("controlpressdownx", 500);
 								ui.cheat2.classList.remove("disabled");
 							}
 						});
 					} else {
-						event.dialogxx = ui.create.characterDialog("heightset");
+						event.dialogxx = ui.create.characterDialog("heightset", restrictLord);
 					}
 
 					ui.create.cheat2 = () => {
@@ -2471,7 +2482,8 @@ export default {
 					for (const currentPlayer of game.players) {
 						if ((event.stratagemMode || currentPlayer !== game.zhu) && currentPlayer !== game.me) {
 							event.list.randomSort();
-							event.ai(currentPlayer, event.list.splice(0, get.config(`choice_${currentPlayer.identity}`)), null, event.list);
+							const count = (!event.stratagemMode && !event.zhongmode && !_status.brawl && choiceCount[currentPlayer.identity]) || get.config(`choice_${currentPlayer.identity}`);
+							event.ai(currentPlayer, event.list.splice(0, count), null, event.list);
 						}
 					}
 				},
@@ -2688,6 +2700,11 @@ export default {
 					_status.characterlist = list4.slice(0);
 					if (event.zhongmode) {
 						list = event.list.randomGets(8);
+					} else if (!_status.brawl && !game.online) {
+						const pool = contestGroups(event.list, lib.characterReplace);
+						event.list = pool.remaining;
+						event.list2 = pool.remaining.slice();
+						list = pool.lords.randomGets(4).concat(pool.general.randomGets(choiceCount.zhu));
 					} else {
 						const getZhuList = zhuList => {
 							const limitZhu = lib.configOL.limit_zhu;
@@ -2791,7 +2808,7 @@ export default {
 								num2 = 6;
 							}
 						} else {
-							num2 = lib.configOL[`choice_${identity}`];
+							num2 = (!_status.brawl && !game.online && choiceCount[identity]) || lib.configOL[`choice_${identity}`];
 						}
 						let str = "选择角色";
 						if (currentPlayer.special_identity) {

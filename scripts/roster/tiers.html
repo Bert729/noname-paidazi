@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蒸蒸日上杯 · 身份赛将池与梯度</title>
+<style>
+:root{--paper:#f5f3eb;--ink:#1e302e;--muted:#65706a;--rule:#d9d9cd;--teal:#18584e;--red:#a73e2a;--serif:"Songti SC","STSong","SimSun",serif}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.55 "Microsoft YaHei UI","PingFang SC",sans-serif}
+.wrap{width:min(1270px,93%);margin:auto}
+header{background:linear-gradient(116deg,#101e20,#1a3834 68%,#132825);color:#fffbee;border-bottom:3px solid #c6a568;overflow:hidden}
+header .wrap{position:relative;padding:29px 0 28px}
+.eyebrow{letter-spacing:.13em;color:#ddc69d;font-size:13px;font-weight:bold;display:flex;align-items:center;gap:15px}
+.eyebrow b{letter-spacing:0;font-size:11px;border-left:1px solid #967d55;padding-left:12px;font-family:Consolas,monospace}
+h1{font:700 clamp(31px,4.4vw,49px)/1.18 var(--serif);letter-spacing:.07em;margin:12px 0 14px}
+header p{color:#c8d6cb;margin:0;font-size:14px}
+header p strong{color:#f1d9a6;font:600 19px Georgia}
+#portraits{display:flex;position:absolute;right:3%;top:-15%;height:135%;gap:6px;transform:skew(-10deg);opacity:.96;pointer-events:none}
+#portraits span{width:clamp(100px,11vw,153px);overflow:hidden;border-left:1px solid #e6c384aa;border-right:1px solid #e6c38488;background:#284541}
+#portraits img{width:135%;margin-left:-17%;height:100%;object-fit:cover;object-position:center 19%;transform:skew(10deg);mask-image:linear-gradient(#000 51%,#0006 90%)}
+button,select,input{font:inherit;color:inherit;cursor:pointer}
+button{background:none;border:0;padding:0}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #c78436;outline-offset:2px}
+nav,.line,.tabs,.filters,.grades,.head{display:flex;align-items:center;gap:10px}
+nav,.line{justify-content:space-between}
+nav{border-bottom:1px solid var(--rule);margin-bottom:14px}
+.tabs{gap:24px}
+.tabs button{border-bottom:3px solid transparent;padding:19px 0 13px;font-size:16px;font-weight:bold;color:#64736c}
+.tabs button.on{border-color:var(--teal);color:var(--teal)}
+.tabs button[data-tab="禁将"].on{border-color:var(--red);color:var(--red)}
+.tabs small{font-size:12px;letter-spacing:.02em;margin-left:6px;font-weight:500}
+.tools{display:flex;gap:16px;color:var(--teal)}
+.filters{flex-wrap:wrap;margin:14px 0}
+select,input{min-width:112px;border:1px solid #cdd2c6;border-radius:6px;height:40px;background:#fffef9;padding:0 12px}
+input{flex:1;min-width:220px;cursor:text}
+#clear{padding:7px;color:var(--teal)}
+.grades{gap:6px;flex-wrap:wrap}
+.grades button{padding:5px 12px;border:1px solid var(--rule);border-radius:5px;background:#fbfaf6;font-size:13px;font-weight:bold}
+.grades button.on{background:var(--ink);color:white;border-color:var(--ink)}
+.grades small{font-size:12px;margin-left:6px;opacity:.77;font-weight:400}
+.line{color:var(--muted);font-size:13px;margin:15px 0 12px}
+.line strong{color:var(--ink)}
+#related{color:var(--red);text-decoration:underline;text-underline-offset:3px}
+section{margin-bottom:26px}
+.head{border-top:1px solid #bfc6b9;padding:15px 0 12px;gap:13px}
+.head b,.stamp{background:var(--accent);color:white;font:700 21px/1.6 Georgia,var(--serif);letter-spacing:.01em;display:inline-block;text-align:center;border-radius:5px;min-width:70px;padding:0 9px}
+.head h2{margin:0;font:700 19px var(--serif)}
+.head small{margin-left:auto;color:var(--muted);white-space:nowrap;font-size:12px}
+.head span{font-size:13px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:10px}
+.card{background:#fffef9;border-radius:7px;border:1px solid #dddfd5;display:flex;gap:11px;height:102px;align-items:center;overflow:hidden;text-align:left;padding-right:10px;transition:box-shadow .16s,border-color .16s}
+.card:hover{border-color:var(--accent);box-shadow:0 4px 15px #1e302e12}
+.art{height:100%;width:72px;flex:none;object-fit:cover;object-position:center 18%;background:#e5e4d9;display:grid;place-items:center;font:600 28px var(--serif);color:#8c816b}
+.meta{display:block;min-width:0}
+.meta>*{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta b{font:700 17px/1.55 var(--serif);margin-bottom:3px}
+.meta small{font-size:12px;color:#68746d}
+.meta small:first-child{color:var(--accent);margin-bottom:3px;font-weight:600}
+.more{width:100%;margin-top:10px;padding:10px;border:1px dashed #bac7bb;color:var(--teal);border-radius:6px}
+.more:hover{background:#e9eee5}
+dialog{border:1px solid #d1caba;border-radius:12px;width:min(490px,92vw);background:#fffef9;color:var(--ink);padding:26px;max-height:85dvh}
+dialog::backdrop{background:#091f1ed1}
+.close{position:absolute;top:6px;right:12px;font-size:24px;color:#54665d}
+dialog h2{font:700 25px var(--serif);margin:13px 0 6px}
+dialog .art{height:162px;width:112px;border-radius:6px}
+dialog .intro{display:flex;gap:18px;align-items:center;margin-bottom:19px}
+dialog .stamp{font-size:16px;min-width:50px}
+dialog p{line-height:1.8}
+dialog small{color:var(--muted)}
+dialog code{font-family:Consolas,monospace;overflow-wrap:anywhere}
+dialog a,footer a{color:var(--teal)}
+footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px solid var(--rule)}
+#empty{text-align:center;padding:60px 0}
+@media(max-width:930px){#portraits{right:0}#portraits span:first-child,.head span{display:none}.tabs{gap:15px}.grid{grid-template-columns:repeat(auto-fill,minmax(211px,1fr))}.art{width:60px}.meta b{font-size:16px}}
+@media(max-width:695px){#portraits{display:none}header .wrap{padding:20px 0}nav{align-items:flex-start;flex-direction:column;gap:0;padding-bottom:9px}.tabs{width:100%;justify-content:space-between;gap:6px}.tabs button{font-size:14px}.tabs small{margin-left:3px}.tools{padding-top:10px;font-size:13px}.filters{gap:6px}select{min-width:0;flex:1;font-size:13px;padding:0 4px}input{min-width:100%;font-size:16px}#clear{font-size:13px;padding:4px}.grades button{padding:4px 8px}.line{align-items:flex-start;flex-wrap:wrap}.head h2{font-size:16px}.head b{font-size:18px;min-width:60px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.card{height:88px;gap:6px;padding-right:4px}.art{width:33%}.meta b{font-size:14px}.meta small{font-size:11px}dialog .art{width:88px;height:130px}header p{font-size:12px}}
+#review:not(:empty){display:flex;align-items:center;gap:10px;border-bottom:1px solid #e1d8be;background:#fff4dd;color:#785022;font-size:14px;padding:10px 14px;flex-wrap:wrap}
+#review button{color:#844124;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#review small{margin-left:auto}
+@media(max-width:695px){#review small{margin-left:0}.tabs button{font-size:13px}.grades{gap:4px}.grades button{padding:4px 6px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="eyebrow">第六届蒸蒸日上杯 · 基础版＋自制 <b>v1.11.7</b></div>
+<h1>身份赛将池与梯度</h1>
+<p id="count"></p><div id="portraits" aria-hidden="true"></div>
+</div></header>
+<main class="wrap">
+<nav><div class="tabs" id="tabs"></div><div class="tools"><button id="method">评级与禁将规则</button><button id="export">导出筛选结果 ↓</button></div></nav>
+<div id="review"></div>
+<div class="filters">
+<input type="search" id="search" aria-label="搜索武将" placeholder="搜索武将、技能或编号，如 赵云 / 龙胆">
+<select id="pack" aria-label="武将包"></select>
+<select id="country" aria-label="势力"></select>
+<select id="scope" aria-label="开放状态"></select>
+<button id="clear">重置</button>
+</div>
+<div id="grades" class="grades"></div>
+<div class="line"><span id="status" role="status"></span><button id="related"></button></div>
+<div id="list"></div>
+<footer>无名杀 v1.11.7　·　按武将版本分别评级，同档不分先后。头像与技能名来自本地游戏包。　<a href="https://github.com/libnoname/noname">项目源码</a></footer>
+</main>
+<dialog id="detail"><button class="close" aria-label="关闭" autofocus>×</button><div id="body"></div></dialog>
+<script>
+
+	const data=/*RECORDS*/[],pending=/*PENDING*/[];
+	const $=id=>document.getElementById(id);
+	const safe=s=>String(s??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+	const rows=data.map(([id,name,scope,tier,pack,sub,faction,skills,note,img,original,source])=>({
+		id,name,scope,tier,pack,sub,faction,skills,note,img,original,source,
+		active:typeof tier==="number",key:[id,name,pack,sub,skills,original,source,scope].join(" ").toLowerCase()
+	}));
+	const prefix=location.protocol==="file:"&&!location.pathname.includes("/dist/")?"../apps/core/image/character/":"../image/character/";
+	const art=r=>r.img?`<img class="art" alt="" loading="lazy" src="${prefix}${encodeURIComponent(r.img)}">`:`<span class="art">${safe(r.faction)}</span>`;
+	const desc=[
+		["优先抢选","多人局中能抢先手、改写资源分配或持续压制全场。","#993b28"],
+		["核心强将","上限与稳定性兼备，优势局容易扩大领先。","#af5b29"],
+		["强势首选","配合常见队友或牌型就能形成明显优势。","#9a722e"],
+		["稳定主力","有清晰的赢法，少数对局会受座次或牌序影响。","#617341"],
+		["均衡可用","能独立完成常规任务，优先考虑阵容需要。","#286554"],
+		["阵容补位","适合明确分工或特定站位，需要队友配合。","#3e6970"],
+		["条件发挥","对牌型、出手时机或搭档依赖偏高。","#536783"],
+		["慎重选用","启动慢或缺少稳定收益，适合针对性选取。","#74647f"],
+		["娱乐挑战","面对高强度将池很难稳定影响战局。","#73726c"]
+	];
+	const active=rows.filter(r=>r.active), banned=rows.filter(r=>!r.active);
+	const titles={将池:"比赛将池",梯度:"强度梯度",禁将:"禁将清单"};
+	const reserve=active.filter(r=>r.source==="常备主").length, subs=active.filter(r=>r.source==="同名替换").length;
+	const count=key=>key==="禁将"?banned.length:active.length;
+	const label=t=>typeof t==="number"?"T"+t:t;
+	const byId=id=>rows.find(r=>r.id===id);
+	let tab="将池",grade="全部",expanded=new Set(),shown=[];
+	$("count").innerHTML='常备主 <strong>'+reserve+'</strong>　常规 <strong>'+(active.length-reserve-subs)+'</strong>　同名替换 <strong>'+subs+'</strong>　待确认 <strong>'+pending.length+'</strong>';
+	$("portraits").innerHTML=["bert_guanyu","cenhun","bert_zhaoyun"].map(id=>'<span>'+art(byId(id))+'</span>').join("");
+	if(pending.length)$("review").innerHTML='<b>待确认 · '+safe(pending.join("、"))+'</b><small>候选暂未加入将池</small>';
+	const versions={
+		cenhun:"采用普通岑昏，技能为极奢、链祸。其他同名版本仍禁用。",
+		bert_guanyu:"威震华夏 · 蜀 · 4 体力。武圣从红牌当杀开始，每次发动自动切换，黑牌可当单目标伤害锦囊。义绝可令受伤者回复并额外切换一次，或自己失去 1 点体力，让下一张牌无距离和次数限制。",
+		bert_zhaoyun:"常胜将军 · 蜀 · 4 体力。龙胆每回合限一次，拼赢视为使用或打出所需基本牌，可把点数较小的牌交给一名角色。涯角亮牌时摸两张，可换拼点牌，结算后任选两张手牌按顺序放回牌堆顶。",
+		caoren:"按 OL 的据守、解围匹配。项目将该版本显示为界曹仁。",
+		re_huangzhong:"表里指定 OL 与移动版共有的烈弓。项目中这一版名为黄忠，另一个名为界黄忠的版本多了没矢，没有启用。",
+		re_zhenji:"项目译名为界甄宓，技能为洛神和倾国。",
+		yuanshu:"OL 雷包的庸肆、伪帝对应项目中的 SP 袁术。",
+		lingcao:"OL 独进与本地移动版包中的凌操技能相同，只放行该编号。",
+		re_bulianshi:"原表点名界 M，使用移动版安恤、追忆。",
+		sp_jiangwei:"随界姜维出现，可以切换为魏势力的 SP 姜维。",
+		sp_zhaoyun:"随界赵云出现，可以切换为群势力的冲阵版赵云。",
+		liubei:"随界刘备出现，可从界刘备切换。",
+		luxun:"随界陆逊出现，可从界陆逊切换。"
+	};
+	function detail(content){$("body").innerHTML=content;$("detail").showModal()}
+
+	function choose(key,first,options){
+		$(key).innerHTML='<option value="">'+first+'</option>'+[...new Set(options)].filter(Boolean).map(v=>'<option>'+safe(v)+'</option>').join("");
+	}
+	function change(next,keepSearch=false){
+		tab=next;grade="全部";expanded.clear();
+		if(!keepSearch)$("search").value="";
+		const group=tab==="禁将"?banned:active;
+		$("tabs").innerHTML=Object.entries(titles).map(([k,v])=>'<button class="'+(tab===k?"on":"")+'" data-tab="'+k+'">'+v+'<small>'+count(k)+'</small></button>').join("");
+		choose("pack",tab==="禁将"?"全部武将包":"全部分组",group.map(r=>tab==="禁将"?r.pack:r.source));
+		choose("country","全部势力",group.map(r=>r.faction));
+		choose("scope","全部类型",group.map(r=>r.scope));
+		$("scope").hidden=tab==="禁将";
+		render();
+	}
+	function render(){
+		const terms=$("search").value.trim().toLowerCase().split(/\s+/);
+		const matches=rows.filter(r=>terms.every(q=>r.key.includes(q)));
+		const groups=matches.filter(r=>r.active===(tab!=="禁将")&&(!$("pack").value||$("pack").value===(r.active?r.source:r.pack))&&(!$("country").value||$("country").value===r.faction)&&(!$("scope").value||$("scope").value===r.scope));
+		const keyOf=r=>tab==="将池"?r.source:tab==="禁将"?r.pack:label(r.tier);
+		const keys=tab==="梯度"?desc.map((_,i)=>label(i/2)):[...new Set(groups.map(keyOf))];
+		const buckets=keys.map(k=>[k,groups.filter(r=>keyOf(r)===k)]);
+		if(!buckets.some(([k,v])=>k===grade&&v.length))grade="全部";
+		$("grades").hidden=tab!=="梯度";
+		$("grades").innerHTML=tab==="梯度"?[["全部",groups],...buckets].map(([k,v])=>'<button data-grade="'+k+'" class="'+(k===grade?"on":"")+'">'+k+'<small>'+v.length+'</small></button>').join(""):"";
+		shown=buckets.filter(([k])=>grade==="全部"||grade===k).flatMap(([,v])=>v);
+		$("status").innerHTML='<strong>'+shown.length+' 个版本</strong>　'+({将池:"按原表排列 · 点击武将核对游戏名、技能和编号",梯度:"八人身份局 · 同档不分先后，曹丕和孙亮只评主公位",禁将:"仅列本地武将包和国战编号，后续新编号默认禁用"}[tab]);
+		const other=tab==="禁将"?"将池":"禁将";
+		const total=matches.filter(r=>r.active===(other!=="禁将")).length;
+		$("related").hidden=!terms[0]||!total;
+		$("related").textContent=titles[other]+"另有 "+total+" 条匹配 →";
+		$("related").onclick=()=>change(other,true);
+		$("list").innerHTML=buckets.map(([key,group])=>{
+			if(!group.length||(grade!=="全部"&&grade!==key))return "";
+			const [text,detail,color]=tab==="梯度"?desc[group[0].tier*2]:tab==="禁将"?["未放行","","#923e32"]:key==="常备主"?["主公抽四","曹丕、孙亮仅主公可选","#993b28"]:key==="同名替换"?["仅供切换","不单独占用将框","#375f88"]:["常规将","","#286554"];
+			const visible=expanded.has(key)||tab!=="禁将"?group:group.slice(0,12);
+			const cards=visible.map(r=>'<button class="card" data-id="'+safe(r.id)+'" title="'+safe(r.name+"　"+r.id)+'">'+art(r)+'<span class="meta"><small>'+safe(r.faction+' · '+(r.active?label(r.tier)+' · '+r.scope:r.pack))+'</small><b>'+safe(r.original||r.name)+'</b><small>'+safe(r.skills||r.id)+'</small></span></button>').join("");
+			return '<section style="--accent:'+color+'"><div class="head"><b>'+safe(key)+'</b><h2>'+text+'</h2><span>'+detail+'</span><small>'+group.length+' 个版本</small></div><div class="grid">'+cards+'</div>'+(visible.length<group.length?'<button class="more" data-more="'+safe(key)+'">展开其余 '+(group.length-visible.length)+' 个版本 ↓</button>':"")+'</section>';
+		}).join("")||'<div id="empty">当前筛选没有匹配项。可以切换将池，或重置筛选。</div>';
+		$("export").disabled=!shown.length;
+	}
+	$("list").onclick=e=>{
+		const el=e.target.closest("button");if(!el)return;
+		if(el.dataset.more){expanded.add(el.dataset.more);render();return}
+		const r=byId(el.dataset.id);
+		const [text,summary,color]=r.active?desc[r.tier*2]:["名单外","","#923e32"];
+		detail('<div class="intro" style="--accent:'+color+'">'+art(r)+'<div><span class="stamp">'+label(r.tier)+' · '+text+'</span><h2>'+safe(r.original||r.name)+'</h2><small>'+safe([r.faction,r.source,r.scope].filter(Boolean).join(" · "))+'</small></div></div><p><b>游戏内　</b>'+safe([r.name,r.pack,r.sub].filter(Boolean).join(" · "))+'</p><p><b>技能　</b>'+safe(r.skills||"无")+'</p>'+(versions[r.id]?'<p>'+safe(versions[r.id])+'</p>':"")+'<p>'+safe(r.note||summary)+'</p><code>'+safe(r.id)+'</code>');
+	};
+	$("tabs").onclick=e=>{const k=e.target.closest("button")?.dataset.tab;if(k)change(k,true)};
+	$("grades").onclick=e=>{const k=e.target.closest("button")?.dataset.grade;if(k){grade=k;render()}};
+	$("clear").onclick=()=>change(tab);
+	for(const id of ["search","pack","country","scope"])$(id).oninput=()=>{expanded.clear();render()};
+	$("detail").querySelector("button").onclick=()=>$("detail").close();
+	$("detail").onclick=e=>{if(e.target===$("detail"))$("detail").close()};
+	$("method").onclick=()=>detail('<h2>比赛将池规则</h2><p>按第六届蒸蒸日上杯身份面杀赛基础版逐个核对编号。OL 代表 Online，十代表十周年，M 代表移动版，等号表示两端技能一致。本地将池用普通岑昏替代界岑昏，并将自制关羽、自制赵云作为独立常规将。</p><p><b>标准身份</b>　主公从 10 名常备主里抽 4 名，另抽 6 名常规将。曹丕、孙亮仅主公可选，其他未选的常备主回到选将池。反贼 7 框，忠臣 8 框，内奸 9 框。</p><p><b>同名替换</b>　标刘备、标陆逊、魏姜维、冲阵赵云分别随同名界将出现。点击武将的切换按钮选择版本。</p><p><b>梯度</b>　按本将池内八人局首轮影响、团队资源、输出与生存能力主观评定。同档按原图顺序排列，评分不改变 AI。实际可用范围还取决于启用的武将包与手动禁将。</p><p>部分名称对照参考 <a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/29">曹仁</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/26">界黄忠</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/598">凌操</a>、<a target="_blank" rel="noopener" href="https://wiki.biligame.com/sgsol/SP%E8%A2%81%E6%9C%AF">雷包袁术</a>。</p>');
+	$("export").onclick=()=>{
+		const records=[["原表名称","分组","梯度或禁因","游戏名","势力","武将包","系列","技能","类型","编号","说明"],...shown.map(r=>[r.original,r.source,label(r.tier),r.name,r.faction,r.pack,r.sub,r.skills,r.scope,r.id,versions[r.id]||r.note])];
+		const csv=records.map(record=>record.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(",")).join("\r\n");
+		const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8"}));a.download="无名杀-"+titles[tab]+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+	};
+	change("将池");
+</script>
+</body></html>

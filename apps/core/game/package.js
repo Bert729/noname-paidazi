@@ -1,5 +1,6 @@
 window.noname_package = {
 	character: {
+		bert: "自制武将",
 		//经典标包＋神话再临
 		standard: "标准",
 		shenhua: "神话再临",

@@ -19,6 +19,7 @@ import { security, ErrorManager } from "@/util/sandbox.js";
 import { assetURL, userAgentLowerCase, GeneratorFunction, AsyncFunction, characterDefaultPicturePath } from "@/util/index.js";
 
 import { defaultSplashs } from "@/init/onload/index.js";
+import { isLocalCharacterAllowed } from "@/init/localBans.js";
 import dedent from "dedent";
 import { PoptipManager, HTMLPoptipElement } from "./poptip.js";
 import { ZhanfaManager } from "./zhanfa.js";
@@ -945,6 +946,9 @@ export class Library {
 	]);
 
 	characterDialogGroup = {
+		自制: function (name, capt) {
+			return lib.characterPack.bert?.[name] ? capt : null;
+		},
 		收藏: function (name, capt) {
 			return lib.config.favouriteCharacter.includes(name) ? capt : null;
 		},
@@ -10870,6 +10874,9 @@ export class Library {
 		 * @returns { boolean }
 		 */
 		characterDisabled(name, _characters, ...options) {
+			if (!game.online && !isLocalCharacterAllowed(name)) {
+				return true;
+			}
 			const character = lib.character[name];
 			if (!character || character.isUnseen) {
 				return true;

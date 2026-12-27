@@ -1,0 +1,380 @@
+// 仅供房主的隔离引擎加载。所有决策只接受本次可见选项的编号。
+export default async function preload({ lib, game, get, ui, _status }) {
+	await (await import("/noname/init/browser.js")).default({ lib, game });
+	const send = window.paidazi,
+		{ table, pool, lock, alternate, lordOnly: only } = window.matchSetup;
+	const roles = ["zhu", "zhong", "zhong", "fan", "fan", "fan", "fan", "nei"];
+	const seats = [],
+		seen = new WeakSet(),
+		steps = new WeakMap();
+	let busy = false,
+		done = false,
+		stamp = 0,
+		pending = [],
+		lastWait = 0;
+	const seat = p => seats.indexOf(p) + 1;
+	const plain = x =>
+		String(x ?? "")
+			.replace(/<[^>]*>/g, "")
+			.replace(/\s+/g, " ")
+			.trim()
+			.slice(0, 230);
+	const tr = x => (x ? plain(get.translation(x)) : "");
+	const title = id =>
+		Object.values(table)
+			.flatMap(group => Object.entries(group))
+			.find(([, value]) => value === id)?.[0] || tr(id);
+	const skillText = id => tr(id) + " · " + plain(lib.translate[id + "_info"] || "");
+	const card = c => ({ name: c.name, label: tr(c), type: get.type(c, "trick"), point: c.number, suit: c.suit, nature: c.nature });
+	const profile = id => ({ sex: lib.character[id]?.sex, group: lib.character[id]?.group, hp: lib.character[id]?.maxHp || lib.character[id]?.hp, short: tr(id) });
+	const hand = p => p.getCards("h").map(card);
+	function board(final = false) {
+		return seats.map(p => ({
+			n: seat(p),
+			hero: p.name || "",
+			name: p.name ? title(p.name) : "",
+			group: p.group,
+			sex: p.sex,
+			short: p.name ? tr(p.name) : "",
+			armor: p.hujia || 0,
+			hp: p.name ? p.hp : 0,
+			max: p.name ? p.maxHp : 0,
+			dead: p.isDead(),
+			linked: p.isLinked(),
+			wine: Number(p.storage.jiu) || 0,
+			turned: p.isTurnedOver(),
+			role: final || p === game.zhu || p.identityShown || p.isDead() ? p.identity : "",
+			count: p.countCards("h"),
+			equip: p.getCards("e").map(tr),
+			gear: p.getCards("e").map(card),
+			delayed: p.getCards("j").map(c => ({ ...card(c), name: c.viewAs || c.name })),
+			judge: p.getCards("j").map(c => tr(c.viewAs || c)),
+			skills: p.name
+				? p
+						.getSkills()
+						.filter(s => lib.translate[s + "_info"] && !lib.skill[s]?.charlotte)
+						.map(skillText)
+				: [],
+			marks: Object.keys(p.marks || {})
+				.filter(k => lib.translate[k])
+				.map(k => tr(k) + " " + (p.countMark(k) || "")),
+		}));
+	}
+	let phase = "";
+	const state = (final = false) => ({
+		phaseName: phase,
+		harvest: harvestState(),
+		discards: Array.from(ui.discardPile?.children || [])
+			.filter(c => c.name && !c.classList.contains("infohidden"))
+			.map(card),
+		board: board(final),
+		comparison,
+		round: game.roundNumber || 0,
+		turn: seat(_status.currentPhase),
+		left: ui.cardPile?.childElementCount || 0,
+		events: pending.splice(0),
+		private: seats.map(p => ({ role: p.identity, hand: hand(p) })),
+	});
+	function log(kind, p, target, text = "", amount = 0) {
+		pending.push({ kind, from: seat(p), to: seat(target), text, amount, round: game.roundNumber || 0 });
+	}
+	// 只在引擎已经公开拼点牌后建立记录，选牌中绝不把对手的暗牌发给其他座位。
+	const comparisons = new WeakMap();
+	let comparison,
+		compareId = 0;
+	function reveal(event) {
+		const owner = event.player || event.tempplayer;
+		const target = event.compareWithCardPile ? 0 : seat(event.target);
+		if (!event.card1 || !event.card2 || !seat(owner) || (!target && !event.compareWithCardPile)) return;
+		const prev = comparisons.get(event);
+		if (prev && prev.to === target) return;
+		const next = { id: ++compareId, from: seat(owner), to: target, left: card(event.card1), right: card(event.card2) };
+		comparison = next;
+		comparisons.set(event, next);
+		pending.push({ kind: "compare", round: game.roundNumber || 0, ...next });
+	}
+	function compareStep(e, { state: stage }) {
+		if (stage !== "end") return;
+		const prev = comparisons.get(e);
+		if (!prev || prev.to !== (e.compareWithCardPile ? 0 : seat(e.target)) || !e.card1 || !e.card2) return;
+		const left = card(e.card1),
+			right = card(e.card2);
+		const multi = Array.isArray(e.result?.num1);
+		const idx = e.iiwhile;
+		const decided = multi ? Number.isFinite(e.result.num2[idx]) && e.result.num2[idx] === e.num2 && !!e.str : typeof e.result?.bool === "boolean";
+		if (!decided && left.label === prev.left.label && right.label === prev.right.label) return;
+		const next = { ...prev, left, right, num1: e.num1, num2: e.num2 };
+		if (decided) {
+			const tie = multi ? !e.forceWinner && e.num1 === e.num2 : e.result.tie;
+			next.winner = tie ? 0 : multi ? seat(e.winner) : e.result.bool ? prev.from : prev.to || -1;
+			comparisons.delete(e);
+			if (comparison?.id === next.id) comparison = null;
+		} else {
+			comparisons.set(e, next);
+			comparison = next;
+		}
+		pending.push({ kind: decided ? "compareResult" : "compareChange", round: game.roundNumber || 0, ...next });
+	}
+	// 只复制本体五谷丰登已经公开的对话框，保留原始牌序和每张牌的领取者。
+	let harvest;
+	function harvestState() {
+		if (!harvest || !ui.dialogs.includes(harvest.dialog)) return null;
+		const { dialog, cards, owners } = harvest;
+		return { id: dialog.videoId, cards: cards.map(card), owners: owners.slice(), caption: plain(dialog.content.firstChild?.textContent) };
+	}
+	function harvestStep(e, { state: stage }) {
+		if (stage !== "end" || done) return;
+		if (e.name === "wuguContentBefore") {
+			const parent = e.getParent();
+			const dialog = ui.dialogs.find(d => d.videoId === parent.preResult);
+			if (!dialog || !parent.wuguShownCards || dialog === harvest?.dialog) return;
+			const cards = dialog.buttons.map(b => b.link);
+			harvest = { dialog, cards, owners: cards.map(() => 0) };
+			pending.push({ kind: "harvest", from: seat(parent.player), round: game.roundNumber, faces: cards.map(card) });
+		} else if (harvest && e.name === "wuguContentAfter" && e.preResult === harvest.dialog.videoId) harvest = null;
+		else return;
+		if (!busy) send({ type: "sync", ...state() });
+	}
+	function record(e, { state: stage }) {
+		const kind = e.name;
+		if (seen.has(e) || !seat(e.player)) return;
+		if (kind === "showCards" && e.triggeronly) {
+			if (stage === "begin") {
+				const parent = e.getParent();
+				if (parent?.name?.startsWith("chooseToCompare")) reveal(parent);
+			}
+			return;
+		}
+		if (kind === "gain" && stage === "end" && harvest && e.getParent()?.name === "wugu") {
+			for (const c of e.cards || []) {
+				const i = harvest.cards.indexOf(c);
+				if (i < 0 || harvest.owners[i]) continue;
+				harvest.owners[i] = seat(e.player);
+				log("harvestPick", e.player, null, tr(c));
+			}
+			if (!busy) send({ type: "sync", ...state() });
+		}
+		if (stage !== (["link", "turnOver", "damage", "recover", "showCards", "draw", "judge", "gain"].includes(kind) ? "end" : "begin")) return;
+		if (kind === "judge" && !e.result?.card) return;
+		if (kind === "draw" && (!e.result?.length || e.cancelled)) return;
+		if (kind === "gain" && (!seat(e.source) || !e.cards?.length || e.source === e.player || !["give", "giveAuto"].includes(e.animate))) return;
+		seen.add(e);
+		if (kind === "damage" || kind === "recover") {
+			if (e.num > 0 && !e.cancelled) {
+				log(kind, e.source || e.player, e.player, "", e.num);
+				if (e.nature) pending.at(-1).nature = e.nature;
+			}
+		} else if (kind === "link" || kind === "turnOver") {
+			const yes = kind === "link" ? e.player.isLinked() : e.player.isTurnedOver();
+			log(kind, e.player, null, kind === "link" ? (yes ? "横置" : "解除连环") : yes ? "翻面" : "翻回");
+		} else if (kind === "die" || kind === "dying") log(kind, e.player, e.source);
+		else if (kind === "draw") log(kind, e.player, null, "", e.result.length);
+		else if (kind === "gain") log("give", e.source, e.player, "", e.cards.length);
+		else if (kind === "useCard" || kind === "respond") {
+			log(kind, e.player, kind === "useCard" ? e.targets?.[0] : null, tr(e.card));
+			if (e.card?.name) pending.at(-1).played = card(e.card);
+			if (kind === "useCard" && e.targets?.length) pending.at(-1).targets = e.targets.map(seat).filter(Boolean);
+		} else if (kind === "logSkillBegin" && e.skill && lib.translate[e.skill]) log("useSkill", e.player, e.targets?.[0], tr(e.skill));
+		else if (kind === "judge") {
+			log(kind, e.player, null, plain(e.judgestr) + " · " + tr(e.result.card));
+			pending.at(-1).faces = [card(e.result.card)];
+			pending.at(-1).success = e.result.bool;
+		} else if ((kind === "showCards" || kind === "discard") && e.cards?.length && !e.blank && e.visible !== false) {
+			log(kind, e.player, null, e.cards.map(tr).join("、"));
+			pending.at(-1).faces = e.cards.map(card);
+		} else if (kind === "phase") log(kind, e.player);
+	}
+	async function draft() {
+		seats.push(...game.players);
+		if (seats.length !== 8) throw Error("军八需要八个座位");
+		lib.init.onfree();
+		const ids = ["zhu", ...roles.slice(1).randomSort()];
+		if (lock?.role && ids.includes(lock.role)) {
+			const i = ids.indexOf(lock.role),
+				j = lock.seat - 1;
+			[ids[i], ids[j]] = [ids[j], ids[i]];
+		}
+		for (const [i, p] of seats.entries()) {
+			p.identity = ids[i];
+			p.isZhu = p.identity === "zhu";
+			p.identityShown = p.isZhu;
+			if (p.isZhu) game.zhu = p;
+			p.setIdentity(p.isZhu ? "zhu" : "cai");
+		}
+		const reserved = Object.values(table.常备主);
+		const idsOK = pool.filter(id => lib.character[id]);
+		const family = id => Object.keys(alternate).find(k => alternate[k] === id) || id;
+		const unused = [...new Set(idsOK.map(family))].filter(id => id !== family(lock?.hero));
+		const choices = id => [id, alternate[id]].filter(x => idsOK.includes(x));
+		const quota = { zhu: 10, fan: 7, zhong: 8, nei: 9 };
+		const fixed = p => lock?.hero && lock.seat === seat(p);
+		const ask = async (p, group) => {
+			const options = fixed(p) ? [lock.hero] : group.flatMap(choices);
+			if (!options.length) throw Error("当前将池中可选武将不足");
+			const moves = options.map(id => ({ kind: "hero", key: id, label: title(id), info: lib.character[id].skills.map(skillText).join(" / "), profile: profile(id) }));
+			const index = await send({ type: "ask", ...state(), seat: seat(p), event: "chooseCharacter", prompt: "请选择武将", moves });
+			const id = options[index] || options[0];
+			let faction;
+			if (lib.character[id].group === "shen") {
+				const groups = ["wei", "shu", "wu", "qun"];
+				const at = await send({ type: "ask", ...state(), seat: seat(p), event: "chooseControl", prompt: "选择势力", moves: groups.map(k => ({ kind: "control", key: k, label: tr(k) })) });
+				faction = groups[at] || "shu";
+			}
+			return { p, id, faction };
+		};
+		const revealPick = ({ p, id, faction }) => {
+			unused.remove(family(id));
+			p.init(id);
+			if (p === game.zhu) {
+				p.maxHp++;
+				p.hp++;
+				p.update();
+			}
+			if (faction) p.changeGroup(faction, false, false);
+		};
+		// 先公布主公。其余七人按同名组无放回分发，池子不足时轮流各发一组。
+		const shuffled = unused.slice().randomSort();
+		const first = shuffled.filter(id => reserved.includes(id)).slice(0, 4);
+		const lordGroup = shuffled.filter(id => !only.includes(id)).length <= (lock?.hero && lock.seat !== 1 ? 6 : 7) ? shuffled.filter(id => only.includes(id)) : first.concat(shuffled.filter(id => !reserved.includes(id)).slice(0, quota.zhu - first.length));
+		revealPick(await ask(game.zhu, lordGroup));
+		const others = seats.slice(1);
+		const hands = others.map(() => []);
+		const poolLeft = unused.filter(id => !only.includes(id)).randomSort();
+		for (let round = 0; round < 9 && poolLeft.length; round++) {
+			for (const [i, p] of others.entries()) {
+				if (poolLeft.length && !fixed(p) && round < quota[p.identity]) hands[i].push(poolLeft.pop());
+			}
+		}
+		const picked = await Promise.all(others.map((p, i) => ask(p, hands[i])));
+		for (const choice of picked) revealPick(choice);
+		_status.characterlist = unused.flatMap(choices);
+		log("start", game.zhu);
+		await send({ type: "sync", ...state() });
+	}
+	const visible = node => node?.isConnected && !node.classList.contains("hidden") && !node.classList.contains("removing") && !node.classList.contains("disabled") && node.style.display !== "none";
+	function legal(e, p) {
+		const list = [],
+			run = [];
+		const add = (move, fn) => {
+			list.push(move);
+			run.push(fn);
+		};
+		if (e.moved && e.name.startsWith("chooseToMove")) {
+			if (e.isPlayingAnimation || e.dialog.isBusy) return { list, run };
+			const rows = e.buttonss || e.moved.map((_, i) => e.dialog.itemContainers[2 * (i + 1)]);
+			const rowName = i => plain(e.list[i]?.[0]) || "第" + (i + 1) + "行";
+			for (const [i, row] of rows.entries())
+				for (const [k, node] of Array.from(row.children).entries()) {
+					for (const [j, dest] of rows.entries()) {
+						if ((i === j && k === 0) || !e.filterMove(node, j, e.moved)) continue;
+						const label = rowName(i) + " · " + tr(node.link) + " → " + rowName(j);
+						add({ kind: "move", label, key: i + "-" + k + "-" + j, info: row.children.length }, () => {
+							// 引擎的拖放依赖屏幕坐标，异地座位按已验证的区域编号移牌。
+							if (!e.filterMove(node, j, e.moved)) return;
+							dest.prepend(node);
+							rows.forEach((r, index) => {
+								e.moved[index] = get.links(Array.from(r.children));
+							});
+						});
+					}
+				}
+			if (e.filterOk(e.moved)) add({ kind: "ok", label: "确定" }, () => e.custom.replace.confirm(true));
+			if (!e.forced) add({ kind: "cancel", label: "取消" }, () => e.custom.replace.confirm(false));
+			return { list, run };
+		}
+		const choice = (node, kind, key, label, info) => {
+			const selected = node.classList.contains("selected");
+			if (!node.classList.contains("selectable") && !selected) return;
+			add({ kind, key, label, selected, info }, () => node.click());
+		};
+		for (const zone of ["h", "e", "s"]) for (const [index, c] of p.getCards(zone).entries()) choice(c, "card", c.name, tr(c), { ...card(c), zone, index });
+		for (const t of seats) choice(t, "target", seat(t), seat(t) + "号 " + title(t.name));
+		const dialog = e.dialog?.buttons ? e.dialog : ui.dialog;
+		for (const [i, b] of (dialog?.buttons || []).entries()) {
+			if (!visible(b) || b.classList.contains("noclick")) continue;
+			const hidden = b.matches(".infohidden,.blank,.blankButton,.cardback") || b.querySelector(".infohidden,.cardback");
+			// 别人的暗牌即使在 DOM 中持有真实 link，也只能透出显示内容和序号。
+			const label = hidden ? "暗牌 " + (i + 1) : plain(b.innerText) || (typeof b.link === "string" ? tr(b.link) : "") || "选项 " + (i + 1);
+			const face = !hidden && b.matches(".card") && get.itemtype(b.link) === "card" && label.includes(tr(b.link.name)) && /[♠♣♥♦]/.test(label);
+			const harvestIndex = dialog === harvest?.dialog ? harvest.cards.indexOf(b.link) : -1;
+			choice(b, "button", i, label, harvestIndex >= 0 ? { ...card(b.link), harvestIndex } : face ? card(b.link) : undefined);
+		}
+		for (const c of ui.controls) {
+			if (!visible(c) || c === ui.tempnowuxie || (c.classList.contains("stayleft") && c !== e.endButton)) continue;
+			for (const item of c.children) {
+				if (!visible(item) || item.classList.contains("exclude") || item.link == null) continue;
+				if (["AI代选", "全选", "反选", "全不选", "重选"].includes(item.link) || item.innerText.startsWith("不无懈")) continue;
+				const skill = c === ui.skills || c === ui.skills2 || c === ui.skills3;
+				const kind = skill ? "skill" : item.link === "ok" ? "ok" : item.link === "cancel" ? "cancel" : c === e.endButton ? "end" : "control";
+				add({ kind, key: String(item.link), label: plain(item.innerText) || tr(item.link), info: skill ? skillText(item.link) : "" }, () => item.click());
+			}
+		}
+		return { list, run };
+	}
+	async function tick() {
+		if (done || busy || !seats.length || !_status.paused || _status.over) return;
+		const e = _status.event,
+			p = e?.player;
+		if (!seat(p)) return;
+		const { list, run } = legal(e, p);
+		if (!list.length) {
+			if (++lastWait === 150)
+				console.warn(
+					"等待操作",
+					e.name,
+					ui.controls.map(c => c.innerText),
+					ui.dialog?.innerText?.slice(0, 150)
+				);
+			return;
+		}
+		busy = true;
+		lastWait = 0;
+		try {
+			if (!steps.has(e)) steps.set(e, ++stamp);
+			const caption = typeof e.prompt === "string" ? e.prompt : e.type === "phase" ? "出牌阶段" : e.dialog?.querySelector?.(".caption")?.innerText;
+			const prompt = [plain(caption) || tr(e.name), typeof e.prompt2 === "string" ? plain(e.prompt2) : "", ...(Array.isArray(e.choiceList) ? e.choiceList.map(plain) : [])].filter(Boolean).join("　");
+			const index = await send({ type: "ask", ...state(), seat: seat(p), event: e.name, id: steps.get(e), phase: e.type === "phase", skill: tr(e.skill), prompt, moves: list });
+			if (done || e !== _status.event || !_status.paused) return;
+			const now = legal(e, p);
+			if (run[index] && JSON.stringify(now.list[index]) === JSON.stringify(list[index])) now.run[index]();
+		} finally {
+			busy = false;
+		}
+	}
+	lib.arenaReady.push(() => {
+		lib.config.version = lib.version;
+		lib.config.duration = 12;
+		game.chooseCharacter = () =>
+			game.createEvent("chooseCharacter", false).setContent(async () => {
+				await draft();
+			});
+		// 身份模式原生评价可引用真实暗身份。引擎的辅助提示只保留公开立场。
+		get.rawAttitude = get.realAttitude = (from, to) => {
+			if (from === to) return 5;
+			if (to !== game.zhu || from !== game.me) return 0;
+			return from.identity === "fan" ? -5 : 5;
+		};
+		for (const key of ["wuguContentBefore", "wuguContentAfter"]) game.globalEventHandlers.pushHandler(key, harvestStep);
+		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "damage", "recover", "die", "dying", "logSkillBegin", "judge", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
+		for (const key of ["chooseToCompare", "chooseToCompareMultiple", "chooseToCompareMeanwhile"]) game.globalEventHandlers.pushHandler(key, compareStep);
+		for (const [name, label] of Object.entries({ phaseZhunbei: "准备", phaseJudge: "判定", phaseDraw: "摸牌", phaseUse: "出牌", phaseDiscard: "弃牌", phaseJieshu: "结束" })) {
+			game.globalEventHandlers.pushHandler(name, (_event, { state: stage }) => {
+				if (stage === "begin") phase = label;
+			});
+		}
+		const names = new Set([...Object.keys(lib.element.content), "chooseToUse", "chooseToRespond", "chooseButton", "chooseBool", "chooseControl", "chooseToDiscard", "chooseTarget", "chooseCard", "chooseCardTarget", "choosePlayerCard", "chooseToCompare", "discardPlayerCard", "gainPlayerCard", "chooseToMove", "chooseToGive", "chooseToCompareMultiple", "chooseDrawRecover"]);
+		for (const key of names)
+			if (/^(choose|discardPlayerCard|gainPlayerCard)/.test(key))
+				game.globalEventHandlers.pushHandler(key, (e, { state: stage }) => {
+					if (stage === "begin" && seat(e.player) && e.player !== game.me) game.swapControl(e.player);
+				});
+		lib.onover.push(() => {
+			done = true;
+			send({ type: "over", ...state(true) });
+		});
+		setInterval(() => tick().catch(err => console.error(err.stack)), 20);
+		setInterval(() => {
+			if (!done && !busy && pending.length && seats.length === 8) send({ type: "sync", ...state() });
+		}, 300);
+	});
+}

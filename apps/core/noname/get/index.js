@@ -10,6 +10,7 @@ import { security, CodeSnippet, ErrorManager } from "@/util/sandbox.js";
 import JSZip from "jszip";
 import { HTMLPoptipElement } from "@/library/poptip.js";
 import { CacheContext } from "@/library/cache/cacheContext.js";
+import { isLocalCharacterAllowed } from "@/init/localBans.js";
 
 // 用于标识Map、Set等对象在序列化中的类型
 // 使用了md5("__noname_type")的值作为键
@@ -5520,78 +5521,40 @@ else if (entry[1] !== void 0) stringifying[key] = JSON.stringify(entry[1]);*/
 				}
 			}
 			if (!game.observe && _status.gameStarted && game.me && node != game.me) {
-				ui.throwEmotion = [];
-				uiintro.addText("发送交互表情");
-				var click = function () {
-					if (_status.dragged) {
-						return;
+				uiintro._emotionTarget = node;
+				uiintro.addText(lib.config.touchscreen ? "发送交互表情" : "指向角色按数字发表情");
+				const emotions = ui.click.emotionChoices();
+				const click = function (event) {
+					if (ui.click.sendThrowEmotion(node, this.link)) {
+						event.stopPropagation();
+						if (uiintro._close) {
+							uiintro._close();
+						} else {
+							uiintro.delete();
+						}
 					}
-					if (_status.justdragged) {
-						return;
-					}
-					if (_status.throwEmotionWait) {
-						return;
-					}
-					var emotion = this.link;
-					if (game.online) {
-						game.send("throwEmotion", node, emotion);
-					} else {
-						game.me.throwEmotion(node, emotion);
-					}
-					uiintro._close();
-					_status.throwEmotionWait = true;
-					setTimeout(
-						function () {
-							_status.throwEmotionWait = false;
-							if (ui.throwEmotion) {
-								for (var i of ui.throwEmotion) {
-									i.classList.remove("exclude");
-								}
-							}
-						},
-						emotion == "flower" || emotion == "egg" ? 500 : 5000
-					);
 				};
-				var td;
-				var table = document.createElement("div");
-				table.classList.add("add-setting");
-				table.style.margin = "0";
-				table.style.width = "100%";
-				table.style.position = "relative";
-				var listi = ["flower", "egg"];
-				for (var i = 0; i < listi.length; i++) {
-					td = ui.create.div(".menubutton.reduce_radius.pointerdiv.tdnode");
-					ui.throwEmotion.add(td);
-					if (_status.throwEmotionWait) {
-						td.classList.add("exclude");
+				for (let row = 0; row < emotions.length; row += 2) {
+					const table = ui.create.div(".add-setting", uiintro.content);
+					table.style.margin = "0";
+					table.style.width = "100%";
+					table.style.position = "relative";
+					for (let index = row; index < row + 2; index++) {
+						const td = ui.create.div(".menubutton.reduce_radius.pointerdiv.tdnode", table);
+						td.link = emotions[index];
+						const label = document.createElement("span");
+						if (!lib.config.touchscreen) {
+							const key = document.createElement("small");
+							key.textContent = String(index + 1);
+							key.style.opacity = "0.75";
+							label.append(key, " ");
+							td.setAttribute("aria-keyshortcuts", key.textContent);
+						}
+						label.append(get.translation(td.link));
+						td.appendChild(label);
+						td.addEventListener(lib.config.touchscreen ? "touchend" : "click", click);
 					}
-					td.link = listi[i];
-					table.appendChild(td);
-					td.innerHTML = "<span>" + get.translation(listi[i]) + "</span>";
-					td.addEventListener(lib.config.touchscreen ? "touchend" : "click", click);
 				}
-				uiintro.content.appendChild(table);
-				table = document.createElement("div");
-				table.classList.add("add-setting");
-				table.style.margin = "0";
-				table.style.width = "100%";
-				table.style.position = "relative";
-				var listi = ["wine", "shoe"];
-				if (game.me.storage.zhuSkill_shanli) {
-					listi = ["yuxisx", "jiasuo"];
-				}
-				for (var i = 0; i < listi.length; i++) {
-					td = ui.create.div(".menubutton.reduce_radius.pointerdiv.tdnode");
-					ui.throwEmotion.add(td);
-					if (_status.throwEmotionWait) {
-						td.classList.add("exclude");
-					}
-					td.link = listi[i];
-					table.appendChild(td);
-					td.innerHTML = "<span>" + get.translation(listi[i]) + "</span>";
-					td.addEventListener(lib.config.touchscreen ? "touchend" : "click", click);
-				}
-				uiintro.content.appendChild(table);
 			}
 			var modepack = lib.characterPack["mode_" + get.mode()];
 			if (lib.config.show_favourite && lib.character[node.name] && game.players.includes(node) && (!modepack || !modepack[node.name]) && (!simple || get.is.phoneLayout())) {
@@ -6011,7 +5974,9 @@ else if (entry[1] !== void 0) stringifying[key] = JSON.stringify(entry[1]);*/
 				}
 			}
 
-			if (node._banning) {
+			if (node._banning && !isLocalCharacterAllowed(character)) {
+				uiintro.addText("此版本不在比赛白名单中，无法在这里启用。");
+			} else if (node._banning) {
 				var clickBanned = function () {
 					var banned = lib.config[this.bannedname] || [];
 					if (banned.includes(character)) {

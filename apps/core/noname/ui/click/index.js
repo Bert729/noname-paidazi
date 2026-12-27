@@ -4300,6 +4300,46 @@ export class Click {
 		layer.addEventListener(lib.config.touchscreen ? "touchend" : "click", clicklayer);
 		ui.window.appendChild(layer);
 	}
+	emotionChoices() {
+		return game.me?.storage?.zhuSkill_shanli ? ["flower", "egg", "yuxisx", "jiasuo"] : ["flower", "egg", "wine", "shoe"];
+	}
+	/** @returns {boolean} 是否已发送 */
+	sendThrowEmotion(target, emotion) {
+		if (!target || !game.me || target === game.me || game.observe || !_status.gameStarted || _status.dragged || _status.justdragged || !ui.click.emotionChoices().includes(emotion)) {
+			return false;
+		}
+		if (game.online) {
+			game.send("throwEmotion", target, emotion);
+		} else {
+			game.me.throwEmotion(target, emotion);
+		}
+		return true;
+	}
+	/** @param {KeyboardEvent} event */
+	emotionShortcut(event) {
+		if (event.repeat || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+			return;
+		}
+		const editing = node => node instanceof HTMLElement && (node.isContentEditable || node.closest("input, textarea, select, [role='textbox']"));
+		if (editing(event.target) || editing(document.activeElement) || !_status.gameStarted || _status.over || _status.video || _status.paused3 || _status.mousedragging || _status.mousedown || _status.draggingdialog) {
+			return;
+		}
+		// 右键资料会暂停游戏并遮住座位，此时只允许向该资料对应的角色发送。
+		const intro = ui.window.querySelector("#nodeintro.popped.static:not(.removing)") ?? ui.window.querySelector("#nodeintro.popped:hover:not(.removing)");
+		if (_status.paused2 && !intro) {
+			return;
+		}
+		const players = game.players.concat(game.dead);
+		const target = intro ? intro._emotionTarget : players.find(player => player.matches(":hover"));
+		if (!target?.isConnected || !target.name || target._nointro || !players.includes(target)) {
+			return;
+		}
+		const emotion = ui.click.emotionChoices()[Number(event.key) - 1];
+		if (ui.click.sendThrowEmotion(target, emotion)) {
+			event.preventDefault();
+			intro?._close?.();
+		}
+	}
 	intro(e) {
 		if (_status.dragged) {
 			return;
@@ -4336,7 +4376,6 @@ export class Click {
 			if (_status.touchpopping) {
 				return;
 			}
-			delete ui.throwEmotion;
 			delete _status.removePop;
 			game.closePoptipDialog();
 			uiintro.delete();
@@ -4411,7 +4450,7 @@ export class Click {
 		} else if (uiintro.touchclose) {
 			uiintro.listen(clickintro);
 		}
-		uiintro._close = clicklayer;
+		uiintro._close = clicklayer.bind(layer);
 
 		game.pause2();
 		return uiintro;

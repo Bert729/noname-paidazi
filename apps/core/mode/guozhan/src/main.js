@@ -30,14 +30,17 @@ const getQunlangConfig = () => {
 			if (name in yingbian) overrides[name] = yingbian[name];
 		}
 	}
-	return { enabled, revisions: qunlangRevisions, overrides };
+	// 修订版会沿用原版编号。必须在替换前检查修订版自身的禁用状态。
+	const banned = _status.connectMode ? lib.configOL.banned : lib.config.guozhan_banned;
+	const blocked = Object.values(qunlangRevisions).filter(id => banned?.includes(id));
+	return { enabled, revisions: qunlangRevisions, overrides, blocked };
 };
 
-const applyQunlangRevisions = (pack, { enabled, revisions, overrides }) => {
+const applyQunlangRevisions = (pack, { enabled, revisions, overrides, blocked }) => {
 	for (const [origin, revision] of Object.entries(revisions)) {
 		if (overrides[origin]) {
 			pack[origin] = new lib.element.Character(overrides[origin]);
-		} else if (enabled && pack[origin] && pack[revision]) {
+		} else if (enabled && !blocked.includes(revision) && pack[origin] && pack[revision]) {
 			pack[origin] = new lib.element.Character(pack[revision]);
 		}
 		delete pack[revision];
@@ -85,6 +88,14 @@ export const start = async (event, trigger, player) => {
 		return;
 	}
 
+	// 身份赛白名单可能没有任何国战专属武将，避免在空将池中等待选将。
+	const restricted = _status.connectMode ? lib.configOL.banned : lib.config.guozhan_banned;
+	if (!game.online && (_status.connectMode || get.config("onlyguozhan")) && Object.keys(lib.characterPack.mode_guozhan).every(id => id.startsWith("gz_shibing") || restricted?.includes(id))) {
+		alert("当前比赛白名单没有国战专属武将，请选择标准身份模式。");
+		sessionStorage.setItem("noname_return_to_mode_select", "true");
+		game.reload();
+		return;
+	}
 	// 如果没有录像信息，则根据是否在联机模式进行不同的处理
 	if (_status.connectMode) {
 		// 等待玩家加入

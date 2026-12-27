@@ -1,0 +1,15 @@
+{
+	"name": "@noname/paidazi",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"start": "node src/server.js",
+		"lint": "eslint src"
+	},
+	"dependencies": {
+		"esbuild": "0.27.3",
+		"playwright-core": "1.56.1",
+		"ws": "^8.19.0"
+	}
+}

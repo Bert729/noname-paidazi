@@ -5,12 +5,14 @@
 		</div>
 		<div class="avatar"></div>
 	</div>
+	<LocalConnect v-if="desktop" ref="online" />
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
 import { lib, get } from "noname";
 import { delay } from "@/util/index.js";
+import LocalConnect from "./LocalConnect.vue";
 
 interface Props {
 	handle: (mode: string) => string;
@@ -20,15 +22,26 @@ interface Props {
 const props = defineProps<Props>();
 
 const nodeList = ref<HTMLElement[]>([]);
+const desktop = ["localhost", "127.0.0.1"].includes(location.hostname) && location.port === "8089";
+const online = ref<InstanceType<typeof LocalConnect>>();
 let clicked = false;
 
 onMounted(() => {
+	if (desktop && ["#modes=1", "#modes=connect"].includes(location.hash)) {
+		if (location.hash === "#modes=connect") online.value?.open();
+		history.replaceState(history.state, "", location.pathname);
+	}
 	nodeList.value.forEach(async (node: HTMLElement) => {
 		const mode = node.getAttribute("link") as string;
 		const index = parseInt(node.getAttribute("index") || "0");
 
 		(node as any).listen(() => {
 			if (!clicked) {
+				if (desktop && mode === "connect") {
+					node.classList.remove("glow");
+					online.value?.open();
+					return;
+				}
 				clicked = true;
 				props.click(mode, node);
 			}

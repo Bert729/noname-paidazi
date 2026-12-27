@@ -1,0 +1,149 @@
+{
+	"常备主": {
+		"界刘备（OL）": "re_liubei",
+		"界曹操（OL）": "re_caocao",
+		"界孙权（OL）": "re_sunquan",
+		"曹丕（仅主）": "caopi",
+		"界董卓（OL）": "ol_dongzhuo",
+		"界孙策（OL）": "re_sunce",
+		"界刘禅（OL）": "ol_liushan",
+		"曹叡": "caorui",
+		"界张角（OL）": "re_zhangjiao",
+		"孙亮（OL，仅主）": "sunliang"
+	},
+	"界标": {
+		"界关羽": "re_guanyu",
+		"界貂蝉": "re_diaochan",
+		"界赵云（OL）": "re_zhaoyun",
+		"界甄姬": "re_zhenji",
+		"界李典（OL）": "re_lidian",
+		"界夏侯惇（OL=十）": "re_xiahoudun",
+		"界吕布": "re_lvbu",
+		"界郭嘉": "re_guojia",
+		"界吕蒙（OL）": "re_lvmeng",
+		"界孙尚香": "re_sunshangxiang",
+		"界华雄（OL）": "re_huaxiong",
+		"界黄盖": "re_huanggai",
+		"界陆逊": "re_luxun"
+	},
+	"风火林山": {
+		"张昭张纮": "zhangzhang",
+		"袁绍": "re_yuanshao",
+		"曹仁（OL）": "caoren",
+		"荀彧": "xunyu"
+	},
+	"阴雷": {
+		"王平": "wangping",
+		"王基": "wangji",
+		"郝昭": "haozhao",
+		"陆绩": "luji",
+		"袁术（OL雷）": "yuanshu",
+		"诸葛瞻": "zhugezhan"
+	},
+	"界风火": {
+		"界夏侯渊（OL）": "ol_xiahouyuan",
+		"界黄忠（OL=M）": "re_huangzhong",
+		"界庞统（OL）": "ol_pangtong",
+		"界典韦（OL）": "ol_dianwei",
+		"界太史慈（OL）": "re_taishici",
+		"界卧龙（OL）": "ol_sp_zhugeliang"
+	},
+	"界林山": {
+		"界祝融（OL）": "ol_zhurong",
+		"界孙坚（OL）": "ol_sunjian",
+		"界鲁肃（OL）": "ol_lusu",
+		"界贾诩（OL）": "re_jiaxu",
+		"界邓艾（OL）": "ol_dengai",
+		"界姜维（OL）": "ol_jiangwei",
+		"界徐晃（OL）": "ol_xuhuang"
+	},
+	"将1&2": {
+		"曹植": "caozhi",
+		"陈宫（界OL）": "re_chengong",
+		"法正（界十）": "re_fazheng",
+		"马谡（OL）": "xin_masu",
+		"步练师（界M）": "re_bulianshi",
+		"荀攸（界十）": "re_xunyou",
+		"韩当（界十）": "xin_handang",
+		"凌统（界OL）": "ol_lingtong"
+	},
+	"将3": {
+		"刘封": "liufeng",
+		"曹冲": "caochong",
+		"李儒": "xin_liru",
+		"关平（界十）": "re_guanping",
+		"朱然（界十）": "re_zhuran"
+	},
+	"将4": {
+		"陈群（OL=十）": "chenqun",
+		"朱桓": "zhuhuan",
+		"张松": "zhangsong",
+		"吴懿（OL）": "wuyi",
+		"沮授（界十）": "re_jushou",
+		"顾雍（OL）": "guyong"
+	},
+	"将5": {
+		"钟繇": "zhongyao",
+		"朱治（OL=十）": "zhuzhi",
+		"郭图逢纪（界十）": "re_guotufengji",
+		"公孙渊（界十）": "re_gongsunyuan",
+		"刘谌（界十）": "re_liuchen",
+		"孙休（界十）": "re_sunxiu"
+	},
+	"原6&原7": {
+		"秦宓": "qinmi",
+		"岑昏（普通）": "cenhun",
+		"嵇康": "jikang",
+		"徐氏": "xushi"
+	},
+	"SP": {
+		"刘协": "liuxie",
+		"曹昂": "caoang",
+		"凌操（OL）": "lingcao",
+		"董允": "dongyun",
+		"陈琳（十）": "chenlin",
+		"步骘": "buzhi",
+		"诸葛瑾（OL）": "zhugejin",
+		"伊籍": "xf_yiji",
+		"潘濬": "panjun",
+		"马良": "maliang",
+		"段煨（十）": "duanwei",
+		"鲁芝": "luzhi",
+		"周鲂": "zhoufang",
+		"沙摩柯": "shamoke",
+		"卑弥呼": "beimihu",
+		"麴义（OL=M）": "quyi",
+		"刘琦（OL=M）": "sp_liuqi",
+		"谯周": "yj_qiaozhou",
+		"群马超（OL）": "sp_machao",
+		"马云騄（十）": "mayunlu",
+		"关银屏（OL=十）": "guanyinping",
+		"张星彩（OL=十）": "zhangxingcai",
+		"潘凤（OL=十）": "re_panfeng",
+		"曹性（OL=十）": "caoxing",
+		"丁原（OL=十）": "ol_dingyuan",
+		"诸葛恪（OL=十）": "zhugeke",
+		"刘宏（OL=十）": "liuhong",
+		"文聘（界十）": "re_wenpin",
+		"蒋干（十）": "jianggan",
+		"阎柔（OL=十）": "yanrou"
+	},
+	"神": {
+		"神周瑜": "shen_zhouyu",
+		"神刘备": "shen_liubei",
+		"神陆逊": "shen_luxun",
+		"神吕蒙": "shen_lvmeng",
+		"神吕布": "shen_lvbu",
+		"神赵云": "shen_zhaoyun"
+	},
+	"自制武将": {
+		"自制关羽": "bert_guanyu",
+		"自制赵云": "bert_zhaoyun"
+	},
+	"同名替换": {
+		"刘备（标）": "liubei",
+		"陆逊（标）": "luxun",
+		"魏姜维（OL）": "sp_jiangwei",
+		"群赵云（冲阵）": "sp_zhaoyun"
+	}
+}

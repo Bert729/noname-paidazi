@@ -163,6 +163,7 @@
 	"sort": "type_sort",
 	"cards": ["standard", "extra"],
 	"characters": [
+		"bert",
 		"standard",
 		"shenhua",
 		"sp",

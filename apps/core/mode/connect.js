@@ -8,6 +8,15 @@ export const type = "mode";
 export default {
 	name: "connect",
 	async start(event, trigger, player) {
+		// 从对局设置切换模式时会跳过启动页，仍使用同一个本地联机入口。
+		if (["localhost", "127.0.0.1"].includes(location.hostname) && location.port === "8089") {
+			window.onbeforeunload = null;
+			if (location.pathname === "/index.html" && !location.search) {
+				history.replaceState(history.state, "", "#modes=connect");
+				location.reload();
+			} else location.replace("/index.html#modes=connect");
+			return;
+		}
 		const directstartmode = lib.config.directstartmode;
 		ui.create.menu(true);
 		event.textnode = ui.create.div("", "输入联机地址");

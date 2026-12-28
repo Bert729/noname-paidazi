@@ -51,6 +51,8 @@ export async function launchEngine(options, receive, error, progress = () => {})
 			single: { single_mode: "dianjiang", single_control: false, double_character: false },
 		}))
 			Object.assign((config.mode_config[key] ??= {}), values);
+		// 多个座位共用同一引擎。阵亡后的单机按钮会残留到下一位摸牌，不能让它成为自动执行的唯一操作。
+		Object.assign(config.mode_config[options.format.id], { dierestart: false, continue_game: false, revive: false });
 		let loaded = 0;
 		const imports = (await readFile(resolve(dist, "index.html"), "utf8")).match(/<script type="importmap">[\s\S]*?<\/script>/)[0];
 		// 引擎运行在无网络出口的独立页面，不给访客提供原版文件服务。

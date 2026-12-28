@@ -262,9 +262,15 @@ export class Match {
 		});
 	}
 	async receive(d) {
-		if (this.closed || this.report) return 0;
+		if (this.closed || this.report || this.error) return 0;
+		// 重新开局必须由房间创建新 Match，不能用重载后的首帧覆盖原局或混记两局战报。
+		const started = d.events.some(e => e.kind === "start");
+		if (!this.drafting && (started || d.event === "chooseCharacter" || d.event === "bid")) {
+			this.fail("引擎在对局中重新开局，已拦截第二局。请回房间重新准备，好友和邀请会保留。");
+			return 0;
+		}
 		this.frame = d;
-		if (d.events.some(e => e.kind === "start") || d.type === "over") this.drafting = false;
+		if (started || d.type === "over") this.drafting = false;
 		for (const e of d.events) this.add(e);
 		if (d.type === "over") {
 			this.finish();

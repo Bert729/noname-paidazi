@@ -152,12 +152,29 @@ function clearOffers() {
 }
 function controlsFor(items) {
 	if (!items.length) return;
-	const labels = items.map(([m, i]) => {
-		const id = "pd_action_" + i;
-		lib.translate[id] = clean(m.label);
-		return id;
-	});
-	const panel = ui.create.control(...labels, () => {});
+	// 保留原生按钮的排布、点击和防连点。结算只在房主执行，回调只提交当前选项。
+	const submit = (_, node) => {
+		if (node?.dataset.ticket === String(currentTicket)) notify("act", { index: Number(node.dataset.choice), ticket: currentTicket });
+	};
+	let panel;
+	if (items.every(([m]) => m.kind === "ok" || m.kind === "cancel")) {
+		items.sort(([a], [b]) => Number(b.kind === "ok") - Number(a.kind === "ok"));
+		ui.create.confirm(items.map(([m]) => (m.kind === "ok" ? "o" : "c")).join(""), submit);
+		panel = ui.confirm;
+	} else {
+		const labels = items.map(([m, i]) => {
+			const id = "pd_action_" + i;
+			lib.translate[id] = clean(m.label);
+			return id;
+		});
+		if (items[0][0].kind === "skill") {
+			ui.create.skills(labels);
+			panel = ui.skills;
+			// 本机没有运行出牌事件，房主发来的操作单决定技能栏何时可见。
+			panel.style.display = "";
+			panel.custom = submit;
+		} else panel = ui.create.control(...labels, submit);
+	}
 	controls.push(panel);
 	items.forEach(([move, i], j) => {
 		const el = panel.children[j];
@@ -245,6 +262,8 @@ function choices(g) {
 		const candidates = g.preview.map((m, i) => [m, i]);
 		draft(candidates, g);
 	}
+	// 和房主枚举牌的顺序一致。原生装备栏还包含隐藏的空槽和已废除的栏位。
+	const equipped = game.me.getCards("e");
 	const generic = [],
 		skills = [],
 		other = [];
@@ -256,7 +275,7 @@ function choices(g) {
 		}
 		if (m.kind === "card") {
 			const where = m.info.zone;
-			const node = where === "h" ? cardNodes[m.info.index] : where === "e" ? game.me.node.equips.children[m.info.index] : null;
+			const node = where === "h" ? cardNodes[m.info.index] : where === "e" ? equipped[m.info.index] : null;
 			if (node) {
 				action(node, m, i);
 				continue;
@@ -277,7 +296,8 @@ function choices(g) {
 		activeDialog.buttons.forEach((node, i) => action(node, ...generic[i]));
 	}
 	controlsFor(skills);
-	controlsFor(other.filter(([m]) => m.kind !== "passTrick"));
+	controlsFor(other.filter(([m]) => !["ok", "cancel", "passTrick"].includes(m.kind)));
+	controlsFor(other.filter(([m]) => m.kind === "ok" || m.kind === "cancel"));
 	controlsFor(other.filter(([m]) => m.kind === "passTrick"));
 	ui.updatehl();
 	ui.updatec();
@@ -537,6 +557,7 @@ function sendChoice(event) {
 	}
 	const node = event.target.closest("[data-choice]");
 	if (node) {
+		if (node.closest("#control")) return;
 		event.stopImmediatePropagation();
 		event.preventDefault();
 		notify("act", { index: Number(node.dataset.choice), ticket: Number(node.dataset.ticket) });

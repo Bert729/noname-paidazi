@@ -36,7 +36,7 @@ try {
 		}
 	}
 	for (const id of [...Object.keys(heroes), "default_silhouette_double", "default_silhouette_female", "default_silhouette_male"]) {
-		const path = "/image/character/" + id + (id.startsWith("bert_") ? ".svg" : ".jpg");
+		const path = "/image/character/" + id + (/^(bert|tao)_/.test(id) ? ".svg" : ".jpg");
 		await include(path);
 		index.files["/hero/" + id] = index.files[path];
 		const voice = join(dist, "audio/die", id + ".mp3");

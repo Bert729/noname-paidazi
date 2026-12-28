@@ -23,7 +23,7 @@ function hero(id, meta, label, skills = []) {
 		return key;
 	});
 	lib.translate[id] = clean(meta.short || label);
-	lib.character[id] = get.convertedCharacter({ sex: meta.sex || "male", group: meta.group || "qun", hp: meta.max || meta.hp || 4, skills: ids, img: "image/character/" + id + (id.startsWith("bert_") ? ".svg" : ".jpg") });
+	lib.character[id] = get.convertedCharacter({ sex: meta.sex || "male", group: meta.group || "qun", hp: meta.max || meta.hp || 4, skills: ids, img: "image/character/" + id + (/^(bert|tao)_/.test(id) ? ".svg" : ".jpg") });
 	return ids;
 }
 function makeCard(c, parent) {
@@ -92,7 +92,7 @@ function displayPlayer(data) {
 		p.classList.toggle("dead", data.dead);
 		p.classList.toggle("glow_phase", data.n === state.game.turn && !data.dead);
 		if (!p.pdMarks) p.pdMarks = ui.create.div(".pd-marks", p);
-		p.pdMarks.textContent = data.marks.join("　");
+		p.pdMarks.textContent = data.marks.map(mark => mark.replace(/^([潮策] \d+)（.*）$/, "$1")).join("　");
 	}
 	const role = state.game.all?.[data.n - 1]?.role || data.role || (data.n === layoutSeat ? state.game.role : "");
 	p.identity = role || "cai";
@@ -118,6 +118,10 @@ function hand(g) {
 	cardNodes.length = 0;
 	for (const c of data) {
 		const node = makeCard(c, ui.handcards1);
+		if (c.yuezhen) {
+			node.addGaintag("钺镇");
+			node.title += "\n钺镇：不计入手牌上限且无次数限制";
+		}
 		node.classList.add("drawinghidden");
 		cardNodes.push(node);
 	}

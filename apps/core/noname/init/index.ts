@@ -43,11 +43,10 @@ export async function boot() {
 	await loadConfig();
 
 	// 旧存档会用保存过的武将包列表覆盖新默认值。仅在首次升级时补上独立的自制包。
-	if (!lib.config.localBertPackSeen) {
-		if (!lib.config.characters.includes("bert")) {
-			await game.promises.saveConfig("characters", ["bert", ...lib.config.characters]);
-		}
-		await game.promises.saveConfig("localBertPackSeen", true);
+	if (!lib.config.localTaoPackSeen) {
+		const added = ["bert", "tao"].filter(pack => !lib.config.characters.includes(pack));
+		if (added.length) await game.promises.saveConfig("characters", [...added, ...lib.config.characters]);
+		await game.promises.saveConfig("localTaoPackSeen", true);
 	}
 
 	// 兼容原有鏖战布尔设置，保持原规则并正确显示新的选择菜单。

@@ -947,7 +947,7 @@ export class Library {
 
 	characterDialogGroup = {
 		自制: function (name, capt) {
-			return lib.characterPack.bert?.[name] ? capt : null;
+			return ["bert", "tao"].some(pack => lib.characterPack[pack]?.[name]) ? capt : null;
 		},
 		收藏: function (name, capt) {
 			return lib.config.favouriteCharacter.includes(name) ? capt : null;

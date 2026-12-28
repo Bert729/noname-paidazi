@@ -28,10 +28,10 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			.flatMap(group => Object.entries(group))
 			.find(([, value]) => value === id)?.[0] || tr(id);
 	// 公开的技能规则保留全文，不套用操作标题的 230 字上限。
-	const skillText = id => tr(id) + " · " + get.skillInfoTranslation(id);
+	const skillText = (id, player) => tr(id) + " · " + get.skillInfoTranslation(id, id === "tao_nongchao" ? player : undefined);
 	const card = c => ({ name: c.name, label: tr(c), type: get.type(c, "trick"), point: c.number, suit: c.suit, nature: c.nature });
 	const profile = id => ({ sex: lib.character[id]?.sex, group: lib.character[id]?.group, hp: lib.character[id]?.maxHp || lib.character[id]?.hp, short: tr(id) });
-	const hand = p => p.getCards("h").map(card);
+	const hand = p => p.getCards("h").map(c => (c.hasGaintag("tao_yuezhen") ? { ...card(c), yuezhen: true } : card(c)));
 	function board(final = false) {
 		return seats.map(p => ({
 			n: seat(p),
@@ -57,11 +57,18 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				? p
 						.getSkills()
 						.filter(s => lib.translate[s + "_info"] && (!lib.skill[s]?.charlotte || (mode === "doudizhu" && ["feiyang", "bahu"].includes(s))))
-						.map(skillText)
+						.map(id => skillText(id, p))
 				: [],
 			marks: Object.keys(p.marks || {})
 				.filter(k => lib.translate[k])
-				.map(k => tr(k) + " " + (p.countMark(k) || "")),
+				.map(k => {
+					// 只展示已公开的“潮”和“策”，精策尚未揭开的手牌不属于“策”。
+					if (k === "tao_nongchao" || k === "tao_jingce") {
+						const cards = p.getExpansions(k);
+						return lib.skill[k].marktext + " " + cards.length + (cards.length ? "（" + cards.map(tr).join("、") + "）" : "");
+					}
+					return tr(k) + " " + (p.countMark(k) || "");
+				}),
 		}));
 	}
 	let phase = "";
@@ -228,7 +235,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const choices = id => [id, alternate[id]].filter(x => idsOK.includes(x));
 		const quota = { zhu: 10, fan: 7, zhong: 8, nei: 9 };
 		const fixed = p => lock?.hero && lock.seat === seat(p);
-		const candidate = id => ({ kind: "hero", key: id, label: title(id), info: lib.character[id].skills.map(skillText).join(" / "), profile: profile(id) });
+		const candidate = id => ({ kind: "hero", key: id, label: title(id), info: lib.character[id].skills.map(skill => skillText(skill)).join(" / "), profile: profile(id) });
 		const ask = async (p, group) => {
 			const options = fixed(p) ? [lock.hero] : group.flatMap(choices);
 			if (!options.length) throw Error("当前将池中可选武将不足");

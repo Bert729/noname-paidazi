@@ -4,13 +4,15 @@ import { available } from "./rules.js";
 const tiers = new Map([
 	[0, "ol_lusu re_xunyou re_jiaxu"],
 	[0.5, "shen_luxun duanwei re_bulianshi re_chengong re_liuchen re_sunxiu chenlin caopi re_huanggai bert_zhaoyun"],
-	[1, "re_liubei re_sunquan ol_liushan caorui re_diaochan re_lidian re_guojia re_sunshangxiang re_yuanshao re_huangzhong ol_zhurong re_fazheng xin_masu re_jushou liuxie maliang zhugejin luzhi ol_lingtong caoxing shen_zhouyu guanyinping shen_zhaoyun bert_guanyu"],
+	[1, "re_liubei re_sunquan ol_liushan caorui re_diaochan re_lidian re_guojia re_sunshangxiang re_yuanshao re_huangzhong ol_zhurong re_fazheng xin_masu re_jushou liuxie maliang zhugejin luzhi caoxing shen_zhouyu guanyinping shen_zhaoyun bert_guanyu"],
 	[1.5, "re_caocao re_sunce re_zhangjiao re_guanyu re_zhaoyun re_lvmeng re_luxun caoren xunyu wangji haozhao luji yuanshu zhugezhan ol_xiahouyuan re_taishici ol_sp_zhugeliang ol_xuhuang xin_handang liufeng xin_liru re_zhuran re_gongsunyuan qinmi caoang dongyun xf_yiji panjun shamoke quyi sp_liuqi yj_qiaozhou mayunlu zhangxingcai zhugeke liuhong sp_machao ol_dingyuan re_wenpin shen_liubei shen_lvmeng shen_lvbu"],
 	[2, "re_zhenji re_huaxiong ol_pangtong ol_dianwei ol_sunjian ol_dengai caochong re_guanping chenqun wuyi guyong re_guotufengji xushi buzhi beimihu re_panfeng jianggan sp_zhaoyun cenhun"],
 	[2.5, "wangping jikang re_lvbu re_xiahoudun sunliang ol_dongzhuo zhangzhang ol_jiangwei zhangsong zhongyao lingcao zhoufang yanrou"],
 	[3, "caozhi zhuhuan zhuzhi sp_jiangwei"],
 	[3.5, "liubei"],
 	[4, "luxun"],
+	// 未经对局评估的新版本保留在将池，不沿用旧版的梯度。
+	["待评级", "xin_lingtong tao_wangjun tao_zhangyu tao_sunce tao_guohuai tao_lvju"],
 ]);
 const notes = {
 	bert_zhaoyun: "每个回合都能用龙胆争取一次基本牌。涯角让你看过双方点数再换牌，还能安排下两张摸牌。起手点数低或无人可拼时要留好防御牌。",

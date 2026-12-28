@@ -1040,8 +1040,8 @@ export class Create {
 		if (!thisiscard) {
 			namecapt.remove("自定义");
 			namecapt.push("newline");
-			for (var i in lib.characterDialogGroup) {
-				if (i === "自制" && !list.some(name => lib.characterPack.bert?.[name])) continue;
+			for (const i in lib.characterDialogGroup) {
+				if (i === "自制" && !list.some(name => lib.characterDialogGroup[i](name, true))) continue;
 				namecapt.push(i);
 			}
 		}

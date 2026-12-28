@@ -17,4 +17,4 @@ for (const file of ["docs/tiers.html", "dist/docs/tiers.html"]) {
 	const target = new URL("../../" + file, root);
 	if (existsSync(new URL(".", target))) writeFileSync(target, html);
 }
-console.log("已评级", available.length, "禁用", banned.length, "待确认", pending);
+console.log("已启用", available.length, "禁用", banned.length, "待确认", pending);

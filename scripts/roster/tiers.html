@@ -109,7 +109,7 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 	const safe=s=>String(s??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 	const rows=data.map(([id,name,scope,tier,pack,sub,faction,skills,note,img,original,source])=>({
 		id,name,scope,tier,pack,sub,faction,skills,note,img,original,source,
-		active:typeof tier==="number",key:[id,name,pack,sub,skills,original,source,scope].join(" ").toLowerCase()
+		active:scope!=="禁用",key:[id,name,pack,sub,skills,original,source,scope].join(" ").toLowerCase()
 	}));
 	const prefix=location.protocol==="file:"&&!location.pathname.includes("/dist/")?"../apps/core/image/character/":"../image/character/";
 	const art=r=>r.img?`<img class="art" alt="" loading="lazy" src="${prefix}${encodeURIComponent(r.img)}">`:`<span class="art">${safe(r.faction)}</span>`;
@@ -129,6 +129,7 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 	const reserve=active.filter(r=>r.source==="常备主").length, subs=active.filter(r=>r.source==="同名替换").length;
 	const count=key=>key==="禁将"?banned.length:active.length;
 	const label=t=>typeof t==="number"?"T"+t:t;
+	const describe=t=>desc[t*2]||["新版本","已启用，暂未评定强度。","#286554"];
 	const byId=id=>rows.find(r=>r.id===id);
 	let tab="将池",grade="全部",expanded=new Set(),shown=[];
 	$("count").innerHTML='常备主 <strong>'+reserve+'</strong>　常规 <strong>'+(active.length-reserve-subs)+'</strong>　同名替换 <strong>'+subs+'</strong>　待确认 <strong>'+pending.length+'</strong>';
@@ -170,7 +171,7 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 		const matches=rows.filter(r=>terms.every(q=>r.key.includes(q)));
 		const groups=matches.filter(r=>r.active===(tab!=="禁将")&&(!$("pack").value||$("pack").value===(r.active?r.source:r.pack))&&(!$("country").value||$("country").value===r.faction)&&(!$("scope").value||$("scope").value===r.scope));
 		const keyOf=r=>tab==="将池"?r.source:tab==="禁将"?r.pack:label(r.tier);
-		const keys=tab==="梯度"?desc.map((_,i)=>label(i/2)):[...new Set(groups.map(keyOf))];
+		const keys=tab==="梯度"?[...desc.map((_,i)=>label(i/2)),"待评级"]:[...new Set(groups.map(keyOf))];
 		const buckets=keys.map(k=>[k,groups.filter(r=>keyOf(r)===k)]);
 		if(!buckets.some(([k,v])=>k===grade&&v.length))grade="全部";
 		$("grades").hidden=tab!=="梯度";
@@ -184,7 +185,7 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 		$("related").onclick=()=>change(other,true);
 		$("list").innerHTML=buckets.map(([key,group])=>{
 			if(!group.length||(grade!=="全部"&&grade!==key))return "";
-			const [text,detail,color]=tab==="梯度"?desc[group[0].tier*2]:tab==="禁将"?["未放行","","#923e32"]:key==="常备主"?["主公抽四","曹丕、孙亮仅主公可选","#993b28"]:key==="同名替换"?["仅供切换","不单独占用将框","#375f88"]:["常规将","","#286554"];
+			const [text,detail,color]=tab==="梯度"?describe(group[0].tier):tab==="禁将"?["未放行","","#923e32"]:key==="常备主"?["主公抽四","曹丕、孙亮仅主公可选","#993b28"]:key==="同名替换"?["仅供切换","不单独占用将框","#375f88"]:["常规将","","#286554"];
 			const visible=expanded.has(key)||tab!=="禁将"?group:group.slice(0,12);
 			const cards=visible.map(r=>'<button class="card" data-id="'+safe(r.id)+'" title="'+safe(r.name+"　"+r.id)+'">'+art(r)+'<span class="meta"><small>'+safe(r.faction+' · '+(r.active?label(r.tier)+' · '+r.scope:r.pack))+'</small><b>'+safe(r.original||r.name)+'</b><small>'+safe(r.skills||r.id)+'</small></span></button>').join("");
 			return '<section style="--accent:'+color+'"><div class="head"><b>'+safe(key)+'</b><h2>'+text+'</h2><span>'+detail+'</span><small>'+group.length+' 个版本</small></div><div class="grid">'+cards+'</div>'+(visible.length<group.length?'<button class="more" data-more="'+safe(key)+'">展开其余 '+(group.length-visible.length)+' 个版本 ↓</button>':"")+'</section>';
@@ -195,7 +196,7 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 		const el=e.target.closest("button");if(!el)return;
 		if(el.dataset.more){expanded.add(el.dataset.more);render();return}
 		const r=byId(el.dataset.id);
-		const [text,summary,color]=r.active?desc[r.tier*2]:["名单外","","#923e32"];
+		const [text,summary,color]=r.active?describe(r.tier):["名单外","","#923e32"];
 		detail('<div class="intro" style="--accent:'+color+'">'+art(r)+'<div><span class="stamp">'+label(r.tier)+' · '+text+'</span><h2>'+safe(r.original||r.name)+'</h2><small>'+safe([r.faction,r.source,r.scope].filter(Boolean).join(" · "))+'</small></div></div><p><b>游戏内　</b>'+safe([r.name,r.pack,r.sub].filter(Boolean).join(" · "))+'</p><p><b>技能　</b>'+safe(r.skills||"无")+'</p>'+(versions[r.id]?'<p>'+safe(versions[r.id])+'</p>':"")+'<p>'+safe(r.note||summary)+'</p><code>'+safe(r.id)+'</code>');
 	};
 	$("tabs").onclick=e=>{const k=e.target.closest("button")?.dataset.tab;if(k)change(k,true)};
@@ -204,7 +205,7 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 	for(const id of ["search","pack","country","scope"])$(id).oninput=()=>{expanded.clear();render()};
 	$("detail").querySelector("button").onclick=()=>$("detail").close();
 	$("detail").onclick=e=>{if(e.target===$("detail"))$("detail").close()};
-	$("method").onclick=()=>detail('<h2>比赛将池规则</h2><p>按第六届蒸蒸日上杯身份面杀赛基础版逐个核对编号。OL 代表 Online，十代表十周年，M 代表移动版，等号表示两端技能一致。本地将池用普通岑昏替代界岑昏，并将自制关羽、自制赵云作为独立常规将。</p><p><b>标准身份</b>　主公从 10 名常备主里抽 4 名，另抽 6 名常规将。曹丕、孙亮仅主公可选，其他未选的常备主回到选将池。反贼 7 框，忠臣 8 框，内奸 9 框。</p><p><b>同名替换</b>　标刘备、标陆逊、魏姜维、冲阵赵云分别随同名界将出现。点击武将的切换按钮选择版本。</p><p><b>梯度</b>　按本将池内八人局首轮影响、团队资源、输出与生存能力主观评定。同档按原图顺序排列，评分不改变 AI。实际可用范围还取决于启用的武将包与手动禁将。</p><p>部分名称对照参考 <a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/29">曹仁</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/26">界黄忠</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/598">凌操</a>、<a target="_blank" rel="noopener" href="https://wiki.biligame.com/sgsol/SP%E8%A2%81%E6%9C%AF">雷包袁术</a>。</p>');
+	$("method").onclick=()=>detail('<h2>比赛将池规则</h2><p>按第六届蒸蒸日上杯身份面杀赛基础版逐个核对编号。OL 代表 Online，十代表十周年，M 代表移动版，等号表示两端技能一致。本地将池用普通岑昏替代界岑昏，凌统使用十周年界版本。Bert 包的谋关羽、谋赵云与涛包五将均为独立常规将。</p><p><b>标准身份</b>　主公从 10 名常备主里抽 4 名，另抽 6 名常规将。曹丕、孙亮仅主公可选，其他未选的常备主回到选将池。反贼 7 框，忠臣 8 框，内奸 9 框。</p><p><b>同名替换</b>　标刘备、标陆逊、魏姜维、冲阵赵云分别随同名界将出现。点击武将的切换按钮选择版本。</p><p><b>梯度</b>　按本将池内八人局首轮影响、团队资源、输出与生存能力主观评定。同档按原图顺序排列，评分不改变 AI。实际可用范围还取决于启用的武将包与手动禁将。</p><p>部分名称对照参考 <a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/29">曹仁</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/26">界黄忠</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/598">凌操</a>、<a target="_blank" rel="noopener" href="https://wiki.biligame.com/sgsol/SP%E8%A2%81%E6%9C%AF">雷包袁术</a>。</p>');
 	$("export").onclick=()=>{
 		const records=[["原表名称","分组","梯度或禁因","游戏名","势力","武将包","系列","技能","类型","编号","说明"],...shown.map(r=>[r.original,r.source,label(r.tier),r.name,r.faction,r.pack,r.sub,r.skills,r.scope,r.id,versions[r.id]||r.note])];
 		const csv=records.map(record=>record.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(",")).join("\r\n");

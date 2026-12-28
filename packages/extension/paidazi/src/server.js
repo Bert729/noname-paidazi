@@ -36,15 +36,19 @@ const lan = () =>
 		.map(x => "http://" + x.address + ":" + guestPort);
 const sockets = new Set(),
 	roles = ["zhu", "zhong", "fan", "nei"];
+// 当前将池首次升级时启用新包。命名预设只替换凌统版本，保留玩家选定的范围。
+function migratePool(ids) {
+	return [...new Set(ids.map(id => (id === "ol_lingtong" ? "xin_lingtong" : id)))].filter(id => Object.hasOwn(heroes, id));
+}
 const room = {
 	config: settings(saved.config || defaults),
 	key: process.env.DEEPSEEK_API_KEY || "",
 	memory: saved.memory || {},
 	totals: saved.totals || {},
-	presets: saved.presets || [],
+	presets: (saved.presets || []).map(p => ({ ...p, ids: migratePool(p.ids) })),
 	profiles: saved.profiles || [],
 	people: (saved.people || personas).map(({ name, style, risk, talk }) => ({ name, style, risk, talk })),
-	pool: saved.pool || Object.keys(heroes),
+	pool: saved.pool ? migratePool([...saved.pool, ...(saved.taoPackSeen ? [] : Object.keys(heroes).filter(id => id.startsWith("tao_")))]) : Object.keys(heroes),
 	roster: [],
 	format: formats.identity,
 	native: true,
@@ -56,7 +60,7 @@ const room = {
 	match: null,
 	save() {
 		const { config, memory, totals, presets, people, pool, profiles } = this;
-		writeFileSync(file + ".tmp", JSON.stringify({ config, memory, totals, presets, people, pool, profiles }), { mode: 0o600 });
+		writeFileSync(file + ".tmp", JSON.stringify({ config, memory, totals, presets, people, pool, profiles, taoPackSeen: true }), { mode: 0o600 });
 		renameSync(file + ".tmp", file);
 	},
 	update() {
@@ -444,7 +448,7 @@ function serve(host, localClient = false) {
 				mime = "image/jpeg";
 			} else if (/^\/hero\/[a-z0-9_]+$/i.test(path) && Object.hasOwn(heroes, path.slice(6))) {
 				const key = path.slice(6),
-					ext = key.startsWith("bert_") ? "svg" : "jpg";
+					ext = /^(bert|tao)_/.test(key) ? "svg" : "jpg";
 				data = await readFile(join(dist, "image/character/" + key + "." + ext));
 				mime = ext === "svg" ? "image/svg+xml" : "image/jpeg";
 			} else throw Error();

@@ -65,7 +65,7 @@
 		"步练师（界M）": "re_bulianshi",
 		"荀攸（界十）": "re_xunyou",
 		"韩当（界十）": "xin_handang",
-		"凌统（界OL）": "ol_lingtong"
+		"凌统（界十）": "xin_lingtong"
 	},
 	"将3": {
 		"刘封": "liufeng",
@@ -136,9 +136,16 @@
 		"神吕布": "shen_lvbu",
 		"神赵云": "shen_zhaoyun"
 	},
-	"自制武将": {
-		"自制关羽": "bert_guanyu",
-		"自制赵云": "bert_zhaoyun"
+	"Bert": {
+		"谋关羽": "bert_guanyu",
+		"谋赵云": "bert_zhaoyun"
+	},
+	"涛": {
+		"王濬": "tao_wangjun",
+		"张裕": "tao_zhangyu",
+		"孙策": "tao_sunce",
+		"郭淮": "tao_guohuai",
+		"吕据": "tao_lvju"
 	},
 	"同名替换": {
 		"刘备（标）": "liubei",

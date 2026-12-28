@@ -80,7 +80,7 @@ export class Match {
 		const point = spectator ? watch : n;
 		const mine = point ? projection(f, point) : { board: f.board, round: f.round, left: f.left, turn: f.turn };
 		const t = this.tickets.get(n);
-		const data = { ...mine, harvest: f.harvest, waiting: [...this.waiting], comparison: f.comparison, phaseName: f.phaseName, acting: this.acting, drafting: this.drafting, ticket: t?.seat === n && !spectator ? t.id : null, paused: this.paused, log: this.logs.slice(-38), chats: this.chats.slice(-50), report: this.report, error: host ? this.error : !!this.error };
+		const data = { ...mine, resolving: f.resolving, harvest: f.harvest, waiting: [...this.waiting], comparison: f.comparison, phaseName: f.phaseName, acting: this.acting, drafting: this.drafting, ticket: t?.seat === n && !spectator ? t.id : null, paused: this.paused, log: this.logs.slice(-38), chats: this.chats.slice(-50), report: this.report, error: host ? this.error : !!this.error };
 		if (data.ticket) Object.assign(data, t.offer);
 		else {
 			delete data.moves;

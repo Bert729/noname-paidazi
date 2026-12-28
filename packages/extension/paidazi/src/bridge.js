@@ -24,7 +24,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		Object.values(table)
 			.flatMap(group => Object.entries(group))
 			.find(([, value]) => value === id)?.[0] || tr(id);
-	const skillText = id => tr(id) + " · " + plain(lib.translate[id + "_info"] || "");
+	// 公开的技能规则保留全文，不套用操作标题的 230 字上限。
+	const skillText = id => tr(id) + " · " + get.skillInfoTranslation(id);
 	const card = c => ({ name: c.name, label: tr(c), type: get.type(c, "trick"), point: c.number, suit: c.suit, nature: c.nature });
 	const profile = id => ({ sex: lib.character[id]?.sex, group: lib.character[id]?.group, hp: lib.character[id]?.maxHp || lib.character[id]?.hp, short: tr(id) });
 	const hand = p => p.getCards("h").map(card);
@@ -61,7 +62,18 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		}));
 	}
 	let phase = "";
+	// 按结算栈追踪同名牌。子事件（如响应、濒死或五谷选牌）仍在进行时保留父牌。
+	const plays = new WeakMap();
+	let playId = 0;
+	function resolving() {
+		const list = [];
+		for (let e = _status.event; e; e = e.getParent(1, true)) {
+			if (plays.has(e)) list.unshift(plays.get(e));
+		}
+		return list;
+	}
 	const state = (final = false) => ({
+		resolving: final ? [] : resolving(),
 		phaseName: phase,
 		harvest: harvestState(),
 		discards: Array.from(ui.discardPile?.children || [])
@@ -157,6 +169,12 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		if (stage !== (["link", "turnOver", "damage", "recover", "showCards", "draw", "judge", "gain"].includes(kind) ? "end" : "begin")) return;
 		if (kind === "judge" && !e.result?.card) return;
 		if (kind === "draw" && (!e.result?.length || e.cancelled)) return;
+		if (kind === "gainPlayerCard") {
+			const parent = e.getParent();
+			if (parent.name !== "daoshu" || !lib.suit.includes(parent.suit)) return;
+			// 盗书公开声明花色，获得的手牌仍按自己的视角显示。
+			log("skillChoice", e.player, parent.target, "盗书 · 声明" + tr(parent.suit + "2"));
+		}
 		if (kind === "gain" && (!seat(e.source) || !e.cards?.length || e.source === e.player || !["give", "giveAuto"].includes(e.animate))) return;
 		seen.add(e);
 		if (kind === "damage" || kind === "recover") {
@@ -174,8 +192,20 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			log(kind, e.player, kind === "useCard" ? e.targets?.[0] : null, tr(e.card));
 			if (e.card?.name) pending.at(-1).played = card(e.card);
 			if (kind === "useCard" && e.targets?.length) pending.at(-1).targets = e.targets.map(seat).filter(Boolean);
-		} else if (kind === "logSkillBegin" && e.skill && lib.translate[e.skill]) log("useSkill", e.player, e.targets?.[0], tr(e.skill));
-		else if (kind === "judge") {
+			if (kind === "useCard" && e.card?.name) {
+				const play = pending.at(-1);
+				play.playId = ++playId;
+				plays.set(e, play);
+			}
+		} else if (kind === "useSkill" || kind === "logSkillBegin") {
+			const info = lib.skill[e.skill];
+			if (!info || !lib.translate[e.skill]) return;
+			// 主动技由 useSkill 直接输出动画，触发技和主动调用 logSkill 的技能另有事件。
+			if (kind === "useSkill" && (info.direct || info.log === false)) return;
+			if (kind === "logSkillBegin" && e.log_event?.name === "useSkill" && e.log_event.skill === e.skill && !info.direct && info.log !== false) return;
+			log("useSkill", e.player, e.targets?.[0], tr(e.skill));
+			if (e.targets?.length) pending.at(-1).targets = e.targets.map(seat).filter(Boolean);
+		} else if (kind === "judge") {
 			log(kind, e.player, null, plain(e.judgestr) + " · " + tr(e.result.card));
 			pending.at(-1).faces = [card(e.result.card)];
 			pending.at(-1).success = e.result.bool;
@@ -355,7 +385,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			return from.identity === "fan" ? -5 : 5;
 		};
 		for (const key of ["wuguContentBefore", "wuguContentAfter"]) game.globalEventHandlers.pushHandler(key, harvestStep);
-		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "damage", "recover", "die", "dying", "logSkillBegin", "judge", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
+		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "damage", "recover", "die", "dying", "useSkill", "logSkillBegin", "gainPlayerCard", "judge", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
 		for (const key of ["chooseToCompare", "chooseToCompareMultiple", "chooseToCompareMeanwhile"]) game.globalEventHandlers.pushHandler(key, compareStep);
 		for (const [name, label] of Object.entries({ phaseZhunbei: "准备", phaseJudge: "判定", phaseDraw: "摸牌", phaseUse: "出牌", phaseDiscard: "弃牌", phaseJieshu: "结束" })) {
 			game.globalEventHandlers.pushHandler(name, (_event, { state: stage }) => {

@@ -4,7 +4,7 @@ import { boot } from "/noname/init/index.js";
 import "/_virtual/index.js";
 const notify = (type, data = {}) => parent.postMessage({ type, ...data }, location.origin);
 const clean = s => String(s ?? "").replace(/[<>]/g, "");
-let state, players, layoutSeat, lastSeq, currentTicket, activeDialog, statusLine, phaseLine, systemKey, lastHand, lastTurn;
+let state, players, layoutSeat, lastSeq, currentTicket, activeDialog, statusLine, skillLine, phaseLine, systemKey, lastHand, lastTurn;
 const cardNodes = [],
 	controls = [],
 	offered = new Set(),
@@ -154,6 +154,7 @@ function controlsFor(items) {
 		const el = panel.children[j];
 		if (!el) return;
 		el.textContent = move.label;
+		el.dataset.action = move.kind;
 		if (typeof move.info === "string") el.title = move.info;
 		action(el, move, i);
 	});
@@ -376,6 +377,28 @@ function sound(e, p) {
 		audio.play().catch(() => {});
 	}
 }
+const tableCards = new Map();
+function showPlay(e) {
+	if (tableCards.has(e.playId) || !lib.card[e.played.name]) return;
+	const node = player(e.from).$throw(makeCard(e.played), undefined, false, false, false);
+	if (!node) return;
+	node.dataset.playId = String(e.playId);
+	node.fixed = true;
+	tableCards.set(e.playId, { node, at: performance.now() });
+}
+// 响应窗口可能远长于动画，重连的客户端也要能看到当前正在结算的牌。
+function settleCards(g) {
+	const pending = new Set();
+	for (const e of g.resolving || []) {
+		pending.add(e.playId);
+		showPlay(e);
+	}
+	for (const [id, item] of tableCards) {
+		if (pending.has(id)) continue;
+		tableCards.delete(id);
+		setTimeout(() => item.node.delete(), Math.max(700, 1850 - (performance.now() - item.at)));
+	}
+}
 function events(g) {
 	const log = g.log;
 	if (g.comparison && lastSeq === undefined) compare(g.comparison);
@@ -397,8 +420,8 @@ function events(g) {
 			continue;
 		}
 		if (e.played?.name && lib.card[e.played.name]) {
-			const card = makeCard(e.played);
-			p.$throw(card, 1200, false, false, false);
+			if (e.playId) showPlay(e);
+			else p.$throw(makeCard(e.played), 1800, false, false, false);
 			if (e.kind === "respond") p.popup("打出" + get.translation(e.played.name));
 			else if (e.kind === "useCard") {
 				for (const target of e.targets || [e.to]) if (target && target !== e.from) p.line(player(target), "green");
@@ -423,10 +446,23 @@ function events(g) {
 		} else if (e.kind === "dying") p.popup("濒死");
 		else if (e.kind === "die") p.popup("阵亡");
 		else if (e.kind === "useSkill" && e.text) {
+			p.popup(clean(e.text), "wood");
+			for (const target of e.targets || [e.to]) if (target && target !== e.from) p.line(player(target), "green");
+			skillNotice(e);
+		} else if (e.kind === "skillChoice") {
 			p.popup(clean(e.text));
-			if (e.to && e.to !== e.from) p.line(player(e.to), "green");
+			skillNotice(e);
 		}
 	}
+}
+let noticeTimer;
+function skillNotice(e) {
+	const p = state.game.board[e.from - 1];
+	const action = e.kind === "useSkill" ? "发动【" + clean(e.text) + "】" : clean(e.text);
+	const targets = (e.targets || [e.to]).filter(n => n && n !== e.from);
+	skillLine.textContent = e.from + "号 " + (p?.short || state.roster[e.from - 1].name) + "　" + action + (targets.length ? " → " + targets.join("、") + "号" : "");
+	clearTimeout(noticeTimer);
+	noticeTimer = setTimeout(() => (skillLine.textContent = ""), 2550);
 }
 function render(data) {
 	state = data;
@@ -457,6 +493,7 @@ function render(data) {
 	}
 	phaseLine.textContent = g.report ? "" : (state.watch ? (state.view ? state.view + "号视角" : "全身份观战") + "　" : "") + (g.round ? "第" + g.round + "轮　" + (g.phaseName ? g.phaseName + "阶段　" : "") + "牌堆 " + g.left : "选将中");
 	events(g);
+	settleCards(g);
 }
 function sendChoice(event) {
 	// 标记身份优先于目标点选。交给原生菜单改徽标，不上报给牌局。
@@ -549,6 +586,7 @@ function setup() {
 	});
 	window.addEventListener("resize", () => requestAnimationFrame(() => ui.updatehl()));
 	statusLine = ui.create.div(".pd-status", ui.arena);
+	skillLine = ui.create.div(".pd-skill", ui.arena);
 	phaseLine = ui.create.div(".pd-phase", ui.window);
 	window.addEventListener("click", sendChoice, true);
 	window.addEventListener(

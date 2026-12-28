@@ -139,7 +139,7 @@
 }
 @media (max-height: 540px) {
 	#arena .pd-status {
-		bottom: 180px;
+		bottom: 203px;
 		font-size: 16px;
 		max-width: 79%;
 	}
@@ -312,4 +312,90 @@ body {
 }
 #arena .pd-harvest [data-choice]:hover {
 	box-shadow: 0 0 8px 3px #f9d390;
+}
+
+#arena .pd-skill {
+	position: absolute;
+	left: 50%;
+	top: calc(50% - 126px);
+	transform: translateX(-50%);
+	padding: 6px 16px;
+	max-width: 65%;
+	width: max-content;
+	border-radius: 8px;
+	background: #211207e8;
+	color: #ffda88;
+	box-shadow: 0 1px 8px #0006;
+	font:
+		19px/1.45 "Microsoft YaHei",
+		sans-serif;
+	text-align: center;
+	pointer-events: none;
+	z-index: 18;
+}
+#arena .pd-skill:empty {
+	display: none;
+}
+/* 避免选将框聚焦时把整个牌桌滚出视口。手牌与对话框仍使用各自的滚动容器。 */
+#window {
+	overflow: clip !important;
+}
+#arena #control:not(.controloverflow) {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 20px;
+	flex-wrap: wrap;
+	top: auto !important;
+	bottom: 194px !important;
+	height: auto !important;
+}
+#arena.choose-character #control:not(.controloverflow) {
+	bottom: 74px !important;
+}
+@media (max-height: 540px) {
+	#arena:not(.choose-character) #control:not(.controloverflow) {
+		bottom: 135px !important;
+	}
+}
+#arena #control:not(.controloverflow) > .control {
+	position: relative;
+	width: max-content !important;
+	left: auto;
+	top: auto;
+	transform: none !important;
+	flex: none;
+}
+#arena #control > .control.removing {
+	display: none;
+}
+#arena #control .control > [data-choice] {
+	padding: 0 15px;
+	min-width: 48px;
+	min-height: 40px;
+	line-height: 40px;
+	box-sizing: border-box;
+}
+#arena #control .control > [data-choice] + [data-choice] {
+	margin-left: 14px;
+}
+#arena .pd-options .button[data-choice] {
+	margin: 7px;
+}
+#window #system > div > [data-pd-command] {
+	margin-inline: 5px;
+	padding-inline: 9px;
+}
+#window #system > div > [data-pd-command="close"] {
+	margin-left: 16px;
+	color: #ffbfaa;
+}
+@media (max-width: 1050px) {
+	#arena #control .control > [data-choice] {
+		padding-inline: 9px;
+	}
+	#window #system > div > [data-pd-command] {
+		margin-inline: 3px;
+		padding-inline: 5px;
+	}
 }

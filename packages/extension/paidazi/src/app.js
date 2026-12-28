@@ -550,7 +550,7 @@ function describe(e) {
 	}
 	const a = state.roster[e.from - 1]?.name || "",
 		t = e.to ? " → " + e.to + " 号" : "";
-	return a + ({ draw: " 摸了 " + e.amount + " 张牌", give: " 交给 " + e.to + " 号 " + e.amount + " 张牌", chat: "　" + e.text, start: " 担任主公", phase: " 的回合", useCard: " 使用 " + e.text + t, respond: " 打出 " + e.text, harvest: " 亮出五谷丰登 " + (e.faces || []).map(c => c.label).join("、"), harvestPick: " 领取 " + e.text, link: " " + e.text, turnOver: " " + e.text, useSkill: " 发动 " + e.text + t, damage: " 造成 " + e.amount + " 点伤害" + t, recover: " 回复 " + e.amount + " 点体力" + t, dying: " 濒死", die: " 阵亡", discard: " 弃置 " + e.text, showCards: " 展示 " + e.text, judge: " 判定 " + e.text }[e.kind] || "");
+	return a + ({ draw: " 摸了 " + e.amount + " 张牌", give: " 交给 " + e.to + " 号 " + e.amount + " 张牌", chat: "　" + e.text, start: " 担任主公", skillChoice: " · " + e.text, phase: " 的回合", useCard: " 使用 " + e.text + t, respond: " 打出 " + e.text, harvest: " 亮出五谷丰登 " + (e.faces || []).map(c => c.label).join("、"), harvestPick: " 领取 " + e.text, link: " " + e.text, turnOver: " " + e.text, useSkill: " 发动 " + e.text + t, damage: " 造成 " + e.amount + " 点伤害" + t, recover: " 回复 " + e.amount + " 点体力" + t, dying: " 濒死", die: " 阵亡", discard: " 弃置 " + e.text, showCards: " 展示 " + e.text, judge: " 判定 " + e.text }[e.kind] || "");
 }
 // 复盘网页只包含已结算的记录。用静态内容和原生折叠控件，离线阅读无需启动服务。
 function reviewPage(data) {
@@ -851,7 +851,7 @@ $("#talk").onsubmit = e => {
 };
 document.addEventListener("keydown", e => {
 	if (e.key === "Enter" && e.target.id === "recovery" && !e.isComposing) command("restore");
-	if (e.key === "Enter" && e.target.id === "nick") command(state.host ? "open" : "join");
+	if (e.key === "Enter" && e.target.id === "nick" && !e.isComposing) command(state.host ? "open" : "join");
 	if (modal.open || e.isComposing || e.repeat || !state.game?.board || !frame?.isConnected) return;
 	if (e.key === "Escape" && !aside.classList.contains("fold")) toggleChat();
 	if (e.target.closest("input,select,textarea,[contenteditable]")) return;

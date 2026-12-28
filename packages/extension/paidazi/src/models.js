@@ -323,9 +323,21 @@ export class Models {
 		const state = pure ? JSON.stringify([v.prompt, v.skill, v.moves.map(x => [x.kind, x.label, x.selected])]) : "";
 		const visits = m.clicks.filter(x => x.state === state);
 		const repeated = fast && visits.length ? visits.at(-1) : null;
-		// 本体用再次点击已选项来撤销。把这类点击排在后面，保留所有选项和引擎编号。
+		// 攻心只处理一张红桃。按引擎允许的起点、牌序和终点构造完整操作，避免反复移动或给对方整理手牌。
+		const gongxin = fast && v.event === "chooseToMove_new" && v.prompt === "攻心" && !v.moves.some(x => x.kind === "ok");
+		const placements = gongxin ? v.moves.flatMap((x, i) => (x.kind === "move" && /^0-\d+-[12]$/.test(x.key) ? [i] : [])) : [];
 		let engineIndices;
-		if (pure && (repeated || v.moves.some(x => x.selected))) {
+		if (placements.length) {
+			engineIndices = placements.concat(v.moves.flatMap((x, i) => (x.kind === "cancel" ? [i] : [])));
+			const moves = engineIndices.map(i => {
+				const move = v.moves[i];
+				if (move.kind === "cancel") return move;
+				const destination = move.key.endsWith("-1") ? "弃置" : "置于牌堆顶";
+				return { ...move, label: move.label.split(" → ")[0] + " → " + destination };
+			});
+			v = { ...v, moves };
+		} else if (pure && (repeated || v.moves.some(x => x.selected))) {
+			// 本体用再次点击已选项来撤销。把这类点击排在后面，保留所有选项和引擎编号。
 			const order = i => (i === repeated?.original ? 2 : Number(!!v.moves[i].selected));
 			engineIndices = v.moves.map((_, i) => i).sort((i, j) => order(i) - order(j));
 			v = { ...v, moves: engineIndices.map(i => v.moves[i]) };
@@ -368,7 +380,7 @@ export class Models {
 		// 必须惰性求值。模型选中其他牌时，规则偏好的牌和技能仍可在下一步使用。
 		const chosen = index ?? local(m, v);
 		const move = v.moves[chosen];
-		m.clicks.push({ state, action: (move.selected ? "撤销 " : "") + move.label, original: engineIndices?.[chosen] ?? chosen });
+		m.clicks.push({ state, action: (move.selected ? "撤销 " : "") + move.label, original: engineIndices?.[chosen] ?? chosen, submitMove: placements.length > 0 && move.kind === "move" });
 		if (v.phase && !move.selected) {
 			if (move.kind === "card") m.skipped.add(move.label);
 			if (move.kind === "skill") m.skipped.add(move.key);

@@ -308,8 +308,9 @@ export class Match {
 			const speech = this.canTalk(n) ? { context: this.conversation() } : null;
 			const lastChat = this.chats.at(-1)?.seq || 0;
 			const fast = this.config.mode === "pure" && this.config.fast;
-			// 选满后仅剩提交与撤销时提交。仍能加选、取消或结束时保持模型决策。
-			const remaining = fast && v.id != null && m.lastId === v.id && m.trace.at(-1)?.via === "模型" && d.moves.length > 1 ? d.moves.filter(x => !x.selected) : [];
+			// 模型已指定完整移牌结果时，仅在同一事件出现合法确认键后提交。普通多选仍允许加选或取消。
+			const previous = fast && v.id != null && m.lastId === v.id && m.trace.at(-1)?.via === "模型" && d.moves.length > 1 ? m.clicks.at(-1) : null;
+			const remaining = previous ? d.moves.filter(x => (previous.submitMove ? x.kind === "ok" : !x.selected)) : [];
 			const submit = remaining.length === 1 && remaining[0].kind === "ok" ? d.moves.indexOf(remaining[0]) : -1;
 			if (d.moves.length === 1 || submit >= 0) {
 				index = submit >= 0 ? submit : 0;

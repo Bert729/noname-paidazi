@@ -277,6 +277,7 @@ async function handle(ws, d) {
 		[room.roster[i], room.roster[d.index]] = [room.roster[d.index], seat];
 		seat.ready = false;
 	} else if (!ws.host) return;
+	else if (d.type === "retryModel" || d.type === "localOnce") match?.blocked.get(d.index)?.finish(d.type);
 	else if (d.type === "close") close();
 	else if (d.type === "open" && !room.invite) open(d);
 	else if (d.type === "network") await network();

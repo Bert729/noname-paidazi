@@ -27,6 +27,7 @@ let state = {},
 	lastLog,
 	locked = false;
 const roles = { zhu: "主公", zhong: "忠臣", fan: "反贼", nei: "内奸" };
+const modes = { local: "牌搭子本地规则", hybrid: "混合 · 关键决策", deep: "更多操作交给模型", pure: "纯模型 · 全部决策" };
 const voices = new Map();
 function media(frame) {
 	if (!frame?.board || localStorage.getItem("pd-voice") !== "on") {
@@ -360,25 +361,34 @@ function observerEntry(t, g) {
 			return "<span>" + esc(n) + "号 " + esc(roles[role]?.[0]) + " " + esc(pct) + "%</span>";
 		})
 		.join("");
-	const title = (t.card ? t.card + " → " : "") + t.action;
+	const title = (t.card ? t.card + " → " : "") + (t.selected?.includes(t.index) ? "撤销 " : "") + t.action;
 	const fallback = t.fallback === "预算保护，转本地" ? "预计超过本局预算，未发出请求" : t.fallback;
-	const sourceName = source === 0 ? (t.model || "模型") + (t.ms ? " · " + Number(t.ms) + " ms" : "") : source === 1 ? "回退到本地" : "本地规则";
+	const sourceName = source === 0 ? (t.model || "模型") + (t.bundled ? " · 随出牌指定" : t.ms ? " · " + Number(t.ms) + " ms" : "") : source === 1 ? "回退到本地" : "本地规则";
+	const candidates = t.options
+		?.map((label, i) => {
+			const text = i + "　" + (t.selected?.includes(i) ? "撤销 " : "") + esc(label);
+			return "<div>" + (t.index === i ? "<strong>✓ " + text + "</strong>" : text) + "</div>";
+		})
+		.join("");
 	const comparison = (t.scores || []).map(([name, n]) => "<div><span>" + esc(name) + "</span><b>" + Number(n) + "</b></div>").join("");
 	return `<article data-source="${source}" data-record="${t.seat}-${Number(t.at)}">
 		<div class="pd-who"><strong>${esc(who(t.seat))}</strong><small>${roundLabel(t.round)}</small></div>
 		<small class="pd-origin">${esc(sourceName)}</small>
 		<h4>${esc(title)}</h4>
+		${t.modelAction ? "<small>模型选择　" + esc(t.modelAction) + "</small>" : ""}
 		${t.prompt && !["出牌阶段", "请选择武将"].includes(t.prompt) ? "<small>" + esc(t.prompt) + "</small>" : ""}
 		${fallback ? '<p class="pd-blocked">' + esc(fallback) + "</p>" : ""}
+		${t.issues?.length && !fallback ? '<p class="pd-blocked">已重试 · ' + esc(t.issues.join("、")) + "</p>" : ""}
 		${t.reason ? "<p>" + esc(t.reason) + "</p>" : source === 0 ? "<small>模型未附战术说明</small>" : ""}
 		${t.alternative ? "<p>备选　" + esc(t.alternative) + (t.tradeoff ? " · " + esc(t.tradeoff) : "") + "</p>" : ""}
 		${t.say ? "<p>发言　" + esc(t.say) + "</p>" : ""}
 		${t.plan ? "<p>计划　" + esc(t.plan) + "</p>" : ""}
 		${t.target ? "<p>集火意向　" + esc(who(t.target)) + "</p>" : ""}
+		${t.nextTarget ? "<p>预选目标　" + esc(who(t.nextTarget)) + "</p>" : ""}
 		${t.suspect ? "<p>疑似反贼　" + esc(who(t.suspect)) + "</p>" : ""}
 		${comparison ? '<div class="pd-scores">' + comparison + "</div>" : ""}
 		${estimates ? '<details><summary>本地身份估计</summary><div class="pd-estimates">' + estimates + "</div></details>" : ""}
-		${t.options ? "<details><summary>候选操作</summary>" + esc(t.options.join(" · ")) + "</details>" : ""}
+		${candidates ? "<details><summary>候选操作（" + t.options.length + "）</summary>" + candidates + "</details>" : ""}
 	</article>`;
 }
 // 默认跨座位看模型结果。调用次数还包括聊天和失败请求，不能作为模型落子的次数。
@@ -415,7 +425,7 @@ function showObserver(g) {
 	const mode = edit.config?.mode;
 
 	const hitBudget = /预算/.test(meter?.reason || "") || all.some(t => /预算/.test(t.fallback));
-	const header = `<div class="pd-who"><strong>AI 观察</strong><small>${live ? "本局" : "赛后"} · ${esc({ local: "仅本地", hybrid: "混合", deep: "更多模型操作" }[mode])}</small></div>`;
+	const header = `<div class="pd-who"><strong>AI 观察</strong><small>${live ? "本局" : "赛后"} · ${esc(modeLabel(edit.config))}</small></div>`;
 	const meta = meter ? `<small>接口请求 ${meter.calls} 次（含聊天） · 失败 ${meter.errors} 次<br>${used.toLocaleString()}${!unlimited && budget != null ? " / " + Number(budget).toLocaleString() : ""} tokens · 约 ¥${meter.cost.toFixed(2)}${unlimited ? "<br>单局预算不限" : ""}${meter.spoken != null ? " · AI 发言 " + Number(meter.spoken) + " 条" : ""}</small>` : "";
 	if (!g.traces) {
 		log.innerHTML = '<section class="pd-observation">' + header + meta + "<p>" + (g.drafting && state.watch ? "选齐武将后显示决策。" : "真人参战，结算后开放决策记录和身份估计。") + "</p></section>";
@@ -516,6 +526,7 @@ function render() {
 	nav.insertAdjacentHTML("afterbegin", b("voice", localStorage.getItem("pd-voice") === "on" ? "语音开" : "语音关"));
 	$('[data-tab="observe"]').hidden = !host;
 	if (host && g.usage) nav.insertAdjacentHTML("afterbegin", b("observer", "AI 观察"));
+	if (host && g.blocked?.length) nav.insertAdjacentHTML("afterbegin", b("modelBlocked", "模型暂停 · 待处理 " + g.blocked.length, "", "main"));
 	// 升级前已启动的服务会读取新版网页，保留尚未关闭的旧房间及其复盘入口。
 	if (!Array.isArray(g.chats)) {
 		aside.hidden = true;
@@ -537,8 +548,14 @@ function render() {
 function usage(u) {
 	return `${u.unlimited ? "单局预算不限 · " : ""}模型 ${u.calls} 次 · ${u.input + u.output} tokens · 估算 ¥${u.cost.toFixed(3)} ${u.errors ? " · 失败 " + u.errors : ""} ${esc(u.reason)}`;
 }
+function modeLabel(c) {
+	return c.mode === "pure" && c.fast ? "纯模型 · 提速" : modes[c.mode];
+}
 function modelLabel() {
-	return edit.config.mode === "local" || (!state.info.hasKey && !edit.config.url.startsWith("http://")) ? "本地 AI" : esc(edit.config.model) + (edit.config.unlimited ? " · 单局预算不限" : "");
+	const c = edit.config;
+	if (c.mode === "local") return "本地 AI";
+	if (!state.info.hasKey && !c.url.startsWith("http://")) return c.mode === "pure" ? "纯模型 · 请先配置接口" : "本地 AI";
+	return esc(c.model) + " · " + modeLabel(c) + (c.unlimited ? " · 单局预算不限" : "");
 }
 function poolOptions() {
 	return Object.fromEntries(edit.pool.map(k => [k, edit.heroes[k]]));
@@ -586,7 +603,7 @@ function reviewPage(data) {
 	p{margin:8px 0 12px}strong{color:#aedbbe}</style></head><body><main>
 	<h1>牌搭子 · AI 复盘</h1><p>${esc(report.summary)}　·　${Number(report.rounds)} 轮</p>
 	<p>${u.calls} 次模型请求，含 ${u.chatCalls} 次单独的发言判断及回复请求。AI 共发言 ${u.spoken} 条。用量 ${u.input + u.output} tokens，估算 ¥${u.cost.toFixed(3)}。</p>
-	<p>记录展示模型的简短战术说明、意向与实际选择。候选评分和身份概率来自本地规则，计划可能随牌局改变。</p>
+	<p>${esc(modeLabel(aiReview) || "")}　记录展示模型的简短战术说明、意向与实际选择。候选评分和身份概率来自本地规则，计划可能随牌局改变。</p>
 	${section("模型决策", decisions, card, true)}
 	${section("发言与沉默", aiReview.conversation, chat)}
 	${section(
@@ -617,14 +634,23 @@ const val = k => $("#" + k)?.value;
 function config(tune) {
 	const c = edit.config;
 	const people = state.roster.map((s, i) => (s.bot ? b("mute", (s.mute ? "取消静音 " : "静音 ") + s.name, i) : "")).join("");
-	pop(`<h2>${tune ? "牌桌设置" : "模型与偏好"}</h2><p class="muted">${tune ? usage(state.game.usage || { calls: 0, input: 0, output: 0, cost: 0 }) : "默认本地运行。填写密钥并选混合决策后才调用云端。密钥仅存本机服务进程内存。价格按填写的单价估算。"}</p><div class="fields">
-	${tune ? "" : field("接口 Base URL", "url", c.url) + field("默认模型", "model", c.model) + field("API Key" + (state.info.hasKey ? "（已配置，留空沿用）" : ""), "key", "", "password", 'autocomplete="new-password"') + select("决策模式", "mode", { local: "仅本地", hybrid: "混合 · 关键决策", deep: "更多操作交给模型" }, c.mode) + check("清除已有密钥", "clearKey", false) + check("不限单局 Token 和费用（持续生效，按实际用量计费）", "unlimited", c.unlimited) + check("跨局记忆", "cross", c.cross) + check("决策摘要附上全部候选操作", "debug", c.debug)}
+	pop(`<h2>${tune ? "牌桌设置" : "模型与偏好"}</h2><p class="muted">${tune ? usage(state.game.usage || { calls: 0, input: 0, output: 0, cost: 0 }) : "本机 HTTP 接口可留空密钥。云端密钥仅存服务进程内存。纯模型会逐步问模型，耗时和用量更高，失败时由房主重试或让本地代选一步。"}</p><div class="fields">
+	${tune ? "" : field("接口 Base URL", "url", c.url) + field("默认模型", "model", c.model) + field("API Key" + (state.info.hasKey ? "（已配置，留空沿用）" : ""), "key", "", "password", 'autocomplete="new-password"') + select("决策模式", "mode", modes, c.mode) + check("清除已有密钥", "clearKey", false) + check("不限单局 Token 和费用（持续生效，按实际用量计费）", "unlimited", c.unlimited) + check("跨局记忆", "cross", c.cross) + check("记录全部候选操作（纯模型必开）", "debug", c.debug)}
+	${tune ? "" : check("纯模型提速 · 精简上下文，随操作发言", "fast", c.fast)}
 	${Object.entries(numeric)
 		.filter(([k]) => !tune || k === "speed")
 		.map(([k, l]) => field(l, k, c[k], "number", 'step="any"'))
 		.join("")}
 	${check("关闭全部 AI 发言", "muted", c.muted)}</div><p class="row">${b(tune ? "applyTune" : "save", "应用设置", "", "main")}${b("forget", "清除跨局记忆")}</p>${tune ? '<div class="row">' + people + "</div>" : ""}`);
 	if (!tune) {
+		const syncMode = () => {
+			const pure = val("mode") === "pure";
+			$("#fast").disabled = !pure;
+			$("#debug").disabled = pure;
+			$("#debug").checked = pure || c.debug;
+		};
+		$("#mode").onchange = syncMode;
+		syncMode();
 		const syncLimits = () => {
 			for (const k of ["budget", "money"]) $("#" + k).disabled = $("#unlimited").checked;
 		};
@@ -666,6 +692,15 @@ function command(type, i) {
 		s = d.roster?.[i],
 		c = edit.config;
 	switch (type) {
+		case "modelBlocked":
+			if (!d.host || !g?.blocked?.length) return;
+			pop("<h2>等待模型决策</h2><p>当前选择已保留。重试会重新请求模型，单步代选会在复盘中单独标记。</p>" + g.blocked.map(x => "<p>" + x.seat + " 号 · " + esc(x.reason) + '</p><div class="row">' + b("retryModel", "重试模型", x.id, "main") + b("localOnce", "仅此步用本地规则", x.id) + "</div>").join(""));
+			break;
+		case "retryModel":
+		case "localOnce":
+			send(type, { index: i });
+			modal.close();
+			break;
 		case "voice":
 			localStorage.setItem("pd-voice", localStorage.getItem("pd-voice") === "on" ? "off" : "on");
 			render();
@@ -752,7 +787,7 @@ function command(type, i) {
 			const data = { ...c, muted: $("#muted").checked };
 			for (const k of Object.keys(numeric)) if ($("#" + k)) data[k] = Number(val(k));
 			if (type === "save") {
-				Object.assign(data, { model: val("model"), url: val("url"), mode: val("mode"), unlimited: $("#unlimited").checked, debug: $("#debug").checked, cross: $("#cross").checked });
+				Object.assign(data, { model: val("model"), url: val("url"), mode: val("mode"), fast: $("#fast").checked, unlimited: $("#unlimited").checked, debug: $("#debug").checked, cross: $("#cross").checked });
 				send("save", { config: data, key: val("key"), clearKey: $("#clearKey").checked });
 				$("#key").value = "";
 			} else send("tune", data);

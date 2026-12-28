@@ -12,12 +12,20 @@ export const personas = [
 	["赌狗", "偏爱判定、拼点和极限操作，敢于赌牌", 9, 7],
 ].map(([name, style, risk, talk]) => ({ name, style, risk, talk }));
 export function mind(seat, persona, past = []) {
-	return { seat, persona, past, recent: [], history: [], grudge: {}, votes: {}, plan: "", target: 0, turn: 0, lastId: null, tries: 0, skipped: new Set(), trace: [], mistakes: 0 };
+	return { seat, persona, past, recent: [], history: [], lordMoves: [], grudge: {}, votes: {}, plan: "", target: 0, turn: 0, lastId: null, tries: 0, skipped: new Set(), trace: [], mistakes: 0 };
 }
 export function learn(m, e, board) {
 	const lord = board.find(x => x.role === "zhu")?.n;
 	m.recent.push(e);
 	if (m.recent.length > 16) m.recent.shift();
+	// 只记公开的单目标用牌与实际回复。群攻、响应、铁索传伤都不能当成主动点主。
+	if (lord && e.from && e.from !== lord && e.to === lord) {
+		const single = e.kind === "useCard" && e.targets?.length === 1 && ["sha", "juedou", "huogong", "guohe", "shunshou", "lebu", "bingliang"].includes(e.played?.name);
+		if (single || e.kind === "recover") {
+			m.lordMoves.push(e);
+			if (m.lordMoves.length > 12) m.lordMoves.shift();
+		}
+	}
 	if (e.kind === "phase" && e.from === m.seat) {
 		m.turn++;
 		m.target = 0;
@@ -97,11 +105,6 @@ export function local(m, v) {
 		m.rule = "优先完成合法移牌，再平衡各区域数量";
 		return (ok || best(free("move"), a => a.info + (a.key[0] !== a.key.at(-1) ? 2 : 0) + Math.random())).i;
 	}
-	if (m.lastId !== v.id) {
-		m.lastId = v.id;
-		m.tries = 0;
-	}
-	m.tries++;
 	if (find("hero")) {
 		m.rule = "风险偏好 " + risk + "/10，偏进攻武将基础分 " + risk + "，其余 " + (10 - risk) + "。摸牌或获得牌加 3 分，再加随机分。";
 		return best(entries, a => {
@@ -151,13 +154,11 @@ export function local(m, v) {
 		if (use && !top) {
 			const policy = { sha: "杀的优先级为风险偏好 " + risk + " 加 4", jiu: "酒的固定优先级为 6", wuzhong: "无中生有的固定优先级为 13", tao: "已损失 " + (me.max - me.hp) + " 点体力，桃优先级升至 14" }[use.key] || "按牌效排序，" + use.label + " 优先级为 " + priority(use);
 			m.rule = policy + "。" + (m.scores.length === 1 ? "没有其他可比较的手牌。" : m.scores[0][1] === m.scores[1][1] ? "同分时按手牌顺序选第一张。" : "候选手牌按优先级从高到低排列。");
-			m.skipped.add(use.label);
 			return use.i;
 		}
 		const skill = free("skill").find(a => !m.skipped.has(a.key) && !/重铸|整肃/.test(a.label));
 		if (skill && !selected.length && risk >= 5) {
 			m.rule = "风险偏好 " + risk + "/10 达到主动发动门槛 5，尝试尚未使用的技能。";
-			m.skipped.add(skill.key);
 			return skill.i;
 		}
 		m.rule = "本轮没有更优先的可用牌或技能";

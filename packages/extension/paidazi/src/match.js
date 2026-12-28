@@ -14,6 +14,8 @@ export class Match {
 		this.offset = take(candidates);
 		this.options = { ...options, lock: pinned && { ...pinned, seat: this.seat(pinned.seat - 1) } };
 		this.tickets = new Map();
+		this.blocked = new Map();
+		this.automatic = [];
 		this.waiting = new Set();
 		this.models = new Models(room.config, room.key, this.roster);
 		this.minds = this.roster.map((s, i) => mind(i + 1, s.persona, this.config.cross ? room.memory[s.name] || [] : []));
@@ -90,6 +92,7 @@ export class Match {
 		if (spectator && !watch) data.all = f.private;
 		if (host) {
 			data.usage = this.models.usage;
+			if (this.blocked.size) data.blocked = Array.from(this.blocked, ([id, { seat, reason }]) => ({ id, seat, reason }));
 			if (this.report) data.traces = this.minds.map(m => m.trace);
 			else if (spectator && !this.drafting) {
 				// 分别保留最近的模型、回退和常规操作。大量本地点击不会把模型的短评全部挤掉。
@@ -146,6 +149,8 @@ export class Match {
 	// 一次结算中连续出现的公开事件合并给模型。AI 发言只进入后续上下文，不递归触发新的请求。
 	schedule(e) {
 		if (this.drafting || this.config.muted || this.config.mode === "local" || this.closed || this.report || this.error) return;
+		// 提速时随决策发言。仅真人消息额外唤起桌聊，避免和出牌争用同一个推理槽。
+		if (this.config.mode === "pure" && this.config.fast && e.kind !== "chat") return;
 		if (!["start", "chat", "useCard", "useSkill", "damage", "dying", "die", "recover", "judge", "compareResult", "give", "link", "turnOver"].includes(e.kind)) return;
 		const { seq, kind, from, to, text, amount, round, targets, winner } = e;
 		this.pendingTalk.push({ seq, kind, from, to, text, amount, round, targets, winner });
@@ -221,6 +226,27 @@ export class Match {
 		while (this.paused && !this.closed && !this.step) await wait(60);
 		if (this.step) this.step--;
 	}
+	/**
+	 * 保留当前选择，直到房主处理或牌局关闭。同时选将时按请求分别恢复。
+	 * @param {number} seat 等待决策的座位
+	 * @param {string} reason 不含该座位私有选项的错误说明
+	 * @returns {Promise<"retryModel" | "localOnce" | "stop">} 单步处理方式
+	 */
+	waitForModel(seat, reason) {
+		const id = ++this.next;
+		const signal = this.models.abort.signal;
+		return new Promise(resolve => {
+			const finish = command => {
+				signal.removeEventListener("abort", cancel);
+				this.blocked.delete(id);
+				resolve(command);
+			};
+			const cancel = () => finish("stop");
+			this.blocked.set(id, { seat, reason, finish });
+			signal.addEventListener("abort", cancel, { once: true });
+			this.room.update();
+		});
+	}
 	async receive(d) {
 		if (this.closed || this.report) return 0;
 		this.frame = d;
@@ -255,7 +281,18 @@ export class Match {
 			const start = Date.now();
 			const speech = this.canTalk(n) ? { context: this.conversation() } : null;
 			const lastChat = this.chats.at(-1)?.seq || 0;
-			index = d.moves.length === 1 ? 0 : await this.models.decide(m, v, speech);
+			const fast = this.config.mode === "pure" && this.config.fast;
+			// 选满后仅剩提交与撤销时提交。仍能加选、取消或结束时保持模型决策。
+			const remaining = fast && v.id != null && m.lastId === v.id && m.trace.at(-1)?.via === "模型" && d.moves.length > 1 ? d.moves.filter(x => !x.selected) : [];
+			const submit = remaining.length === 1 && remaining[0].kind === "ok" ? d.moves.indexOf(remaining[0]) : -1;
+			if (d.moves.length === 1 || submit >= 0) {
+				index = submit >= 0 ? submit : 0;
+				if (this.config.mode === "pure" || this.config.debug) {
+					const step = { seat: n, round: v.round, at: Date.now(), event: v.event, prompt: v.prompt, action: v.moves[index].label, kind: v.moves[index].kind };
+					if (submit >= 0) Object.assign(step, { index, options: d.moves.map(x => x.label), selected: d.moves.flatMap((x, i) => (x.selected ? [i] : [])) });
+					this.automatic.push(step);
+				}
+			} else index = await this.models.decide(m, v, speech, reason => this.waitForModel(n, reason));
 			if (speech?.text != null && !this.closed && !this.report) {
 				const entry = m.trace.at(-1);
 				const log = { round: v.round, at: Date.now(), source: "操作决策", speaker: n, model: entry.model, action: entry.action };
@@ -263,7 +300,7 @@ export class Match {
 				this.publish(n, speech.text, lastChat, v.round, log);
 				if (log.text) entry.say = log.text;
 			}
-			const ms = (d.moves.length > 1 ? this.config.think : 100) / this.config.speed - (Date.now() - start);
+			const ms = (fast ? 0 : d.moves.length > 1 ? this.config.think : 100) / this.config.speed - (Date.now() - start);
 			if (ms > 0) await wait(ms);
 		}
 		this.acting = 0;
@@ -314,7 +351,10 @@ export class Match {
 			usage: this.models.usage,
 			traces: this.minds.map(m => m.trace),
 			aiReview: {
-				description: "traces 按座位顺序记录选择。reason 为模型战术短评或本地规则，alternative 与 tradeoff 为模型提供的备选操作与代价，plan 为计划，target 为集火意向，suspect 为疑反座位，guesses 为本地身份估计，scores 为本地候选评分。发言记录含模型给出的简短交流目的。以上不含模型内部推理。",
+				mode: this.config.mode,
+				fast: this.config.mode === "pure" && this.config.fast,
+				automatic: this.automatic,
+				description: "traces 按座位顺序记录选择。options 和 kinds 为候选标签和类型，index 为本步选择，selected 为点击前已选编号，均从 0 开始。重排时 engineIndices 将候选编号映射回引擎编号。automatic 单列单选和选满后的自动提交。issues 记录重试或人工干预原因。reason 为模型战术短评或本地规则，alternative 与 tradeoff 为模型提供的备选操作与代价，plan 为计划，target 为集火意向，suspect 为疑反座位，guesses 为本地身份估计，scores 为本地候选评分。发言记录含模型给出的简短交流目的或沉默原因。以上不含模型内部推理。",
 				seats: this.minds.map((m, i) => ({ seat: i + 1, name: this.stats[i].name, hero: heroes[this.stats[i].hero], role: roleNames[this.stats[i].role], decisions: m.trace.length, modelDecisions: m.trace.filter(t => t.via === "模型").length, spoken: this.chats.filter(t => t.ai && t.from === i + 1).length })),
 				conversation: this.chatTrace,
 			},

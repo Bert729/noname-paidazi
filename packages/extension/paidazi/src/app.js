@@ -607,7 +607,10 @@ function describe(e) {
 	}
 	const a = state.roster[e.from - 1]?.name || "",
 		t = e.to ? " → " + e.to + " 号" : "";
-	return a + ({ draw: " 摸了 " + e.amount + " 张牌", give: " 交给 " + e.to + " 号 " + e.amount + " 张牌", chat: "　" + e.text, start: e.text ? " · " + e.text : " 担任主公", bid: " " + e.text, skillChoice: " · " + e.text, phase: " 的回合", useCard: " 使用 " + e.text + t, respond: " 打出 " + e.text, harvest: " 亮出五谷丰登 " + (e.faces || []).map(c => c.label).join("、"), harvestPick: " 领取 " + e.text, link: " " + e.text, turnOver: " " + e.text, useSkill: " 发动 " + e.text + t, damage: " 造成 " + e.amount + " 点伤害" + t, recover: " 回复 " + e.amount + " 点体力" + t, dying: " 濒死", die: " 阵亡", discard: " 弃置 " + e.text, showCards: " 展示 " + e.text, judge: " 判定 " + e.text }[e.kind] || "");
+	if (e.kind === "draw") return a + (e.text ? " " + e.text + "，" : " ") + "摸了 " + e.amount + " 张牌";
+	if (e.kind === "loseHp") return a + " 失去了 " + e.amount + " 点体力";
+	if (e.kind === "die") return a + (e.to ? " 被 " + e.to + " 号击杀" : e.cause === "loseHp" ? " 因失去体力阵亡（无击杀者）" : " 阵亡");
+	return a + ({ give: " 交给 " + e.to + " 号 " + e.amount + " 张牌", chat: "　" + e.text, start: e.text ? " · " + e.text : " 担任主公", bid: " " + e.text, skillChoice: " · " + e.text, phase: " 的回合", useCard: " 使用 " + e.text + t, respond: " 打出 " + e.text, harvest: " 亮出五谷丰登 " + (e.faces || []).map(c => c.label).join("、"), harvestPick: " 领取 " + e.text, link: " " + e.text, turnOver: " " + e.text, useSkill: " 发动 " + e.text + t, damage: " 造成 " + e.amount + " 点伤害" + t, recover: " 回复 " + e.amount + " 点体力" + t, dying: " 濒死", discard: " 弃置 " + e.text, showCards: " 展示 " + e.text, judge: " 判定 " + e.text }[e.kind] || "");
 }
 // 复盘网页只包含已结算的记录。用静态内容和原生折叠控件，离线阅读无需启动服务。
 function reviewPage(data) {

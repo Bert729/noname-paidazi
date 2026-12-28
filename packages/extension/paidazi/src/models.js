@@ -78,8 +78,10 @@ function eventSummary(e) {
 	if (kind === "useCard") return when + who + (at ? "对" + at : "") + "使用" + text;
 	if (kind === "respond") return when + who + "打出" + text;
 	if (kind === "damage") return when + (from === to ? at + "受到" : who + "对" + at + "造成") + amount + "点" + (nature || "") + "伤害";
+	if (kind === "loseHp") return when + who + "失去" + amount + "点体力";
 	if (kind === "recover") return when + who + "令" + at + "回复" + amount + "点体力";
-	if (kind === "die" || kind === "dying") return when + who + (kind === "die" ? "阵亡" : "濒死");
+	if (kind === "die") return when + who + (to ? "被" + at + "击杀" : e.cause === "loseHp" ? "失去体力阵亡，无击杀者" : "阵亡");
+	if (kind === "dying") return when + who + "濒死";
 	return [seq, round, kind, who, at, text || undefined, amount || undefined, nature, left?.label, right?.label, winner, success].join(" ").trimEnd();
 }
 // 固定的公开技能放在最前面，便于同一推理槽复用前缀。只压缩重复字段，保留每个可选操作。

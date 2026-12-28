@@ -449,22 +449,29 @@ function events(g) {
 		} else if (e.kind === "damage" && e.to) {
 			const victim = player(e.to);
 			victim.$damage(p);
-			victim.$damagepop(-e.amount, e.nature === "thunder" ? "thunder" : "fire");
+			game.videoContent.damagepop(victim, [(e.armor || 0) - e.amount, e.nature === "thunder" ? "thunder" : "fire"]);
 			if (e.nature === "fire") victim.$fire();
 			else if (e.nature === "thunder") victim.$thunder();
 		} else if (e.kind === "link" || e.kind === "turnOver") p.popup(e.text);
 		else if (e.kind === "harvestPick") p.popup("获得" + clean(e.text));
-		else if (e.kind === "recover" && e.to) player(e.to).$damagepop(e.amount, "wood");
-		else if (e.kind === "draw" && e.amount > 0) p.$draw(e.amount, false, null, false);
-		else if (e.kind === "give" && e.to && e.amount > 0) p.$give(e.amount, player(e.to), false, false, false);
+		else if (e.kind === "recover" && e.to) game.videoContent.damagepop(player(e.to), [e.amount, "wood"]);
+		else if (e.kind === "loseHp") {
+			game.videoContent.damagepop(p, [-e.amount, "water"]);
+			p.popup("失去体力", "water");
+		} else if (e.kind === "draw" && e.amount > 0) {
+			game.videoContent.draw(p, e.amount);
+			if (e.text) skillNotice({ ...e, text: e.text + "，摸" + e.amount + "张牌" });
+		} else if (e.kind === "give" && e.to && e.amount > 0) p.$give(e.amount, player(e.to), false, false, false);
 		else if (e.kind !== "harvest" && e.faces?.length) {
 			const cards = e.faces.filter(c => lib.card[c.name]).map(c => makeCard(c));
 			if (!duel && cards.length) p.$throw(cards, 1700, false, false, false);
 			if (e.kind === "judge") p.popup(e.success == null ? "判定" : e.success ? "判定成功" : "判定失败");
 			else if (e.kind === "showCards") p.popup("展示");
 		} else if (e.kind === "dying") p.popup("濒死");
-		else if (e.kind === "die") p.popup("阵亡");
-		else if (e.kind === "useSkill" && e.text) {
+		else if (e.kind === "die") {
+			p.popup("阵亡");
+			skillNotice({ ...e, to: 0, text: e.to ? "被" + e.to + "号击杀" : e.cause === "loseHp" ? "失去体力阵亡，无击杀者" : "阵亡" });
+		} else if (e.kind === "useSkill" && e.text) {
 			p.popup(clean(e.text), "wood");
 			for (const target of e.targets || [e.to]) if (target && target !== e.from) p.line(player(target), "green");
 			skillNotice(e);

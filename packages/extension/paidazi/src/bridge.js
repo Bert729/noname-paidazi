@@ -176,7 +176,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			}
 			if (!busy) send({ type: "sync", ...state() });
 		}
-		if (stage !== (["link", "turnOver", "damage", "recover", "showCards", "draw", "judge", "gain"].includes(kind) ? "end" : "begin")) return;
+		if (stage !== (["link", "turnOver", "changeHp", "showCards", "draw", "judge", "gain"].includes(kind) ? "end" : "begin")) return;
 		if (kind === "judge" && !e.result?.card) return;
 		if (kind === "draw" && (!e.result?.length || e.cancelled)) return;
 		if (kind === "gainPlayerCard") {
@@ -187,17 +187,27 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		}
 		if (kind === "gain" && (!seat(e.source) || !e.cards?.length || e.source === e.player || !["give", "giveAuto"].includes(e.animate))) return;
 		seen.add(e);
-		if (kind === "damage" || kind === "recover") {
-			if (e.num > 0 && !e.cancelled) {
-				log(kind, e.source || e.player, e.player, "", e.num);
-				if (e.nature) pending.at(-1).nature = e.nature;
+		if (kind === "changeHp") {
+			// 目标可能在弃牌触发的技能中先行阵亡。此时后续 damage 仍会结束，但没有实际结算体力变化。
+			const cause = e.getParent();
+			if (e.changedHp == null || cause.player !== e.player || !(cause.num > 0)) return;
+			if (cause.name === "loseHp" && e.num < 0) log("loseHp", e.player, null, "", -e.num);
+			else if (cause.name === "damage" || cause.name === "recover") {
+				log(cause.name, cause.source || e.player, e.player, "", cause.num);
+				if (cause.nature) pending.at(-1).nature = cause.nature;
+				if (e.hujia) pending.at(-1).armor = e.hujia;
 			}
 		} else if (kind === "link" || kind === "turnOver") {
 			const yes = kind === "link" ? e.player.isLinked() : e.player.isTurnedOver();
 			log(kind, e.player, null, kind === "link" ? (yes ? "横置" : "解除连环") : yes ? "翻面" : "翻回");
-		} else if (kind === "die" || kind === "dying") log(kind, e.player, e.source);
-		else if (kind === "draw") log(kind, e.player, null, "", e.result.length);
-		else if (kind === "gain") log("give", e.source, e.player, "", e.cards.length);
+		} else if (kind === "die" || kind === "dying") {
+			log(kind, e.player, e.source);
+			if (e.reason?.name === "loseHp") pending.at(-1).cause = "loseHp";
+		} else if (kind === "draw") {
+			const parent = e.getParent();
+			const reward = mode === "identity" && parent.name === "die" && parent.source === e.player && parent.player?.identity === "fan";
+			log(kind, e.player, null, reward ? "击杀反贼" : "", e.result.length);
+		} else if (kind === "gain") log("give", e.source, e.player, "", e.cards.length);
 		else if (kind === "useCard" || kind === "respond") {
 			log(kind, e.player, kind === "useCard" ? e.targets?.[0] : null, tr(e.card));
 			if (e.card?.name) pending.at(-1).played = card(e.card);
@@ -491,7 +501,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				return from.identity === "fan" ? -5 : 5;
 			};
 		for (const key of ["wuguContentBefore", "wuguContentAfter"]) game.globalEventHandlers.pushHandler(key, harvestStep);
-		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "damage", "recover", "die", "dying", "useSkill", "logSkillBegin", "gainPlayerCard", "judge", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
+		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "changeHp", "die", "dying", "useSkill", "logSkillBegin", "gainPlayerCard", "judge", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
 		for (const key of ["chooseToCompare", "chooseToCompareMultiple", "chooseToCompareMeanwhile"]) game.globalEventHandlers.pushHandler(key, compareStep);
 		for (const [name, label] of Object.entries({ phaseZhunbei: "准备", phaseJudge: "判定", phaseDraw: "摸牌", phaseUse: "出牌", phaseDiscard: "弃牌", phaseJieshu: "结束" })) {
 			game.globalEventHandlers.pushHandler(name, (_event, { state: stage }) => {

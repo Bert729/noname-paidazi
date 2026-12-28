@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { Match } from "./match.js";
 import { personas } from "./mind.js";
-import { root, dist, heroes, lordOnly, checkPool, browserPath } from "./engine.js";
+import { formats, root, dist, heroes, lordOnly, checkPool, browserPath } from "./engine.js";
 import { settings, defaults } from "./models.js";
 import { version } from "./protocol.js";
 import { serveArena } from "./arena-assets.js";
@@ -46,6 +46,8 @@ const room = {
 	people: (saved.people || personas).map(({ name, style, risk, talk }) => ({ name, style, risk, talk })),
 	pool: saved.pool || Object.keys(heroes),
 	roster: [],
+	format: formats.identity,
+	native: true,
 	watch: false,
 	invite: "",
 	lan: false,
@@ -63,12 +65,12 @@ const room = {
 			const index = ws.host ? (this.watch ? -1 : 0) : this.roster.indexOf(ws.slot);
 			const seat = this.match ? this.match.seat(index) : index + 1;
 			if (!ws.host && index < 1) continue;
-			const roster = (this.match?.roster || this.roster).map(({ name, bot, ready, connected, auto, mute, persona, avatar, model, token }) => ({ name, bot, ready, connected, auto, mute, avatar, canRecover: ws.host && !!token && !connected && !bot, persona: persona.name, model: ws.host ? model : undefined }));
-			const state = { type: "state", version, host: ws.host, open: !!this.invite, roster, seat, watch: this.watch, playing: !!this.match, game: this.match?.view(seat, ws.host, ws.view), view: ws.view || 0 };
+			const roster = (this.match?.roster || this.roster).map(({ name, bot, ready, connected, auto, mute, persona, avatar, model, token }) => ({ name, bot, ready, connected, auto, mute, avatar, vacant: !bot && !connected && !token && name === "等待好友", canRecover: ws.host && !!token && !connected && !bot, persona: persona.name, model: ws.host ? model : undefined }));
+			const state = { type: "state", version, format: this.format, native: this.native, host: ws.host, open: !!this.invite, roster, seat, watch: this.watch, playing: !!this.match, game: this.match?.view(seat, ws.host, ws.view), view: ws.view || 0 };
 			if (ws.host) {
 				state.info = { hasKey: !!this.key, browser: !!browserPath, urls: this.invite && this.lan ? [...lan(), "http://127.0.0.1:" + guestPort].map(url => url + "/#" + this.invite) : [], publicURL: this.publicURL ? this.publicURL + "/#" + this.invite : "", network: this.lan, status: this.status };
 				if (ws.revision !== revision) {
-					state.editor = { config: this.config, people: this.people, heroes, pool: this.pool, presets: this.presets };
+					state.editor = { formats: Object.values(formats), config: this.config, people: this.people, heroes, pool: this.pool, presets: this.presets };
 					ws.revision = revision;
 				}
 			}
@@ -106,11 +108,20 @@ function close() {
 	room.watch = false;
 	stopNetwork();
 }
+function vacant(i) {
+	return { ...bot(i), name: "等待好友", avatar: "", bot: false, ready: false };
+}
+function emptySlot(i) {
+	return room.format.id === "identity" ? bot(i) : vacant(i);
+}
 function open(data) {
+	const format = Object.hasOwn(formats, data.format) ? formats[data.format] : formats.identity;
+	room.format = format;
+	room.native = format.id !== "identity" || data.ai !== "configured";
 	close();
 	room.invite = id();
-	room.watch = !!data.watch;
-	room.roster = Array.from({ length: 8 }, (_, i) => bot(i));
+	room.watch = format.id === "identity" && !!data.watch;
+	room.roster = Array.from({ length: format.size }, (_, i) => (i ? emptySlot(i) : bot(i)));
 	if (!room.watch) Object.assign(room.roster[0], { name: str(data.name) || "房主", bot: false, connected: true, ready: true });
 }
 async function network() {
@@ -190,6 +201,7 @@ function joinSeat(ws, data) {
 	slot.socket = ws;
 	slot.connected = true;
 	slot.auto = false;
+	room.match?.syncControls();
 	send(ws, { type: "joined", token: slot.token });
 }
 function configure(d) {
@@ -202,7 +214,9 @@ function configure(d) {
 	room.save();
 }
 function start(d) {
-	if (!room.invite || room.match || room.roster.some(s => !s.bot && (!s.connected || !s.ready))) throw Error("请等待所有真人准备，或把空位补成 AI");
+	if (!room.invite || room.match || room.roster.some(s => !s.bot && (!s.connected || !s.ready))) throw Error("请等待所有真人入座并准备");
+	if (room.format.id !== "identity" && room.roster.some(s => s.bot || !s.connected || !s.ready)) throw Error("请等全部真人入座并准备");
+	if (!room.native && room.config.mode === "pure" && !room.key && !room.config.url.startsWith("http://")) throw Error("纯模型模式需要先配置模型密钥或本机接口");
 	if (!browserPath) throw Error("未找到 Chrome 或 Edge，可设置 PAIDAZI_BROWSER");
 	let lock;
 	if (room.watch) {
@@ -213,7 +227,7 @@ function start(d) {
 			if (!lock.role) lock.role = roles[1 + Math.floor(Math.random() * 3)];
 		}
 	}
-	const match = new Match(room, { pool: room.pool, lock });
+	const match = new Match(room, { pool: room.pool, lock, format: room.format, native: room.native });
 	room.match = match;
 	match.start();
 }
@@ -232,7 +246,7 @@ async function handle(ws, d) {
 	const n = match ? match.seat(i) : i + 1;
 	// 只有指向大厅成员的命令需要逆映射，操作编号、表情编号和观战视角保持原值。
 	if (match && ws.host && ["recoverSeat", "standin", "mute", "kick"].includes(d.type)) {
-		if (!Number.isInteger(d.index) || d.index < 0 || d.index >= 8) return;
+		if (!Number.isInteger(d.index) || d.index < 0 || d.index >= room.roster.length) return;
 		d = { ...d, index: match.lobby(d.index + 1) };
 	}
 	if (ws.host && d.type === "recoverSeat") {
@@ -242,7 +256,7 @@ async function handle(ws, d) {
 		send(ws, { type: "seatCode", index: match ? match.seat(d.index) - 1 : d.index, code: s.recovery.code });
 		return;
 	}
-	if (ws.host && d.type === "standin") {
+	if (ws.host && room.format.id === "identity" && d.type === "standin") {
 		const s = room.roster[d.index];
 		if (!Number.isInteger(d.index) || d.index <= 0 || !s?.token || s.connected || s.bot || !match?.drafting || !match.tickets.has(match.seat(d.index))) throw Error("好友已重连或已完成选将");
 		s.auto = true;
@@ -250,7 +264,7 @@ async function handle(ws, d) {
 		room.update();
 		return;
 	}
-	if (d.type === "emotion" && i >= 0 && match?.frame && !match.report && Number.isInteger(d.to) && d.to >= 1 && d.to <= 8 && n !== d.to && Number.isInteger(d.index) && d.index >= 0 && d.index < 4) {
+	if (d.type === "emotion" && i >= 0 && match?.frame && !match.report && Number.isInteger(d.to) && d.to >= 1 && d.to <= room.roster.length && n !== d.to && Number.isInteger(d.index) && d.index >= 0 && d.index < 4) {
 		for (const s of sockets) if (s.host || s.slot) send(s, { type: "emotion", to: d.to, index: d.index, from: n });
 		return;
 	}
@@ -269,11 +283,12 @@ async function handle(ws, d) {
 		}
 		return;
 	}
-	if (d.type === "auto" && match && seat) {
+	if (d.type === "auto" && match && seat && room.format.id === "identity") {
 		seat.auto = !seat.auto;
 		if (seat.auto) match.takeover(n);
+		else match.syncControls();
 	} else if (d.type === "ready" && !match && seat) seat.ready = !seat.ready;
-	else if (d.type === "swap" && !match && i > 0 && Number.isInteger(d.index) && d.index > 0 && room.roster[d.index]?.bot) {
+	else if (d.type === "swap" && !match && i > 0 && Number.isInteger(d.index) && d.index > 0 && (room.roster[d.index]?.bot || (room.roster[d.index] && !room.roster[d.index].token))) {
 		[room.roster[i], room.roster[d.index]] = [room.roster[d.index], seat];
 		seat.ready = false;
 	} else if (!ws.host) return;
@@ -283,12 +298,13 @@ async function handle(ws, d) {
 	else if (d.type === "network") await network();
 	else if (d.type === "tunnel") await tunnel();
 	else if (d.type === "offline") {
+		if (match && room.format.id !== "identity") throw Error("请先返回房间再关闭邀请");
 		stopNetwork();
 		room.invite = id();
 		for (const [j, s] of room.roster.entries())
 			if (j > 0 && !s.bot) {
 				match?.takeover(match.seat(j));
-				room.roster[j] = bot(j);
+				room.roster[j] = emptySlot(j);
 			}
 	} else if (d.type === "save" && !match) configure(d);
 	else if (d.type === "forget") {
@@ -324,13 +340,17 @@ async function handle(ws, d) {
 		}
 	} else if (d.type === "export" && match?.report) send(ws, { type: "export", html: d.format === "html", value: match.export() });
 	else if (d.type === "view" && room.watch) ws.view = Number.isInteger(d.n) && room.roster[d.n - 1] ? d.n : 0;
-	else if (d.type === "pause" && room.watch && match) match.paused = !match.paused;
-	else if (d.type === "step" && room.watch && match) {
+	else if (d.type === "pause" && room.watch && match) {
+		match.paused = !match.paused;
+		match.syncControls();
+	} else if (d.type === "step" && room.watch && match) {
 		match.paused = true;
 		match.step = 1;
+		match.syncControls(true);
 	} else if (d.type === "tune") {
 		const c = settings({ ...room.config, speed: d.speed, muted: d.muted });
 		Object.assign(room.config, c);
+		match?.syncControls();
 		revision++;
 		room.save();
 	} else if (Number.isInteger(d.index) && room.roster[d.index]) {
@@ -338,6 +358,7 @@ async function handle(ws, d) {
 			s = room.roster[j];
 		if (d.type === "mute") s.mute = !s.mute;
 		if (d.type === "kick" && j > 0) {
+			if (match && room.format.id !== "identity") return;
 			s.socket?.close(4003, "removed");
 			s.socket = null;
 			delete s.token;
@@ -345,7 +366,7 @@ async function handle(ws, d) {
 				s.bot = true;
 				s.connected = false;
 				match.takeover(match.seat(j));
-			} else room.roster[j] = bot(j);
+			} else room.roster[j] = emptySlot(j);
 		}
 		if (!match && d.type === "vacant" && j > 0 && s.bot && !room.watch) Object.assign(s, { name: "等待好友", bot: false, ready: false });
 		if (!match && s.bot && d.type === "edit") {
@@ -481,7 +502,7 @@ function serve(host, localClient = false) {
 				delete s.socket;
 				const slot = room.roster.indexOf(s);
 				setTimeout(() => {
-					if (!s.connected && room.roster[slot] === s && !room.match?.drafting) room.match?.takeover(room.match.seat(slot));
+					if (!s.connected && room.roster[slot] === s && room.format.id === "identity" && !room.match?.drafting) room.match?.takeover(room.match.seat(slot));
 				}, 3000);
 				room.update();
 			});

@@ -9,7 +9,7 @@ const cardNodes = [],
 	controls = [],
 	offered = new Set(),
 	bubbles = new Map();
-const player = n => players[(n - layoutSeat + 8) % 8];
+const player = n => players[(n - layoutSeat + players.length) % players.length];
 const names = ["flower", "egg", "wine", "shoe"];
 const bySeat = node => Number(node?.closest?.("[data-pd-seat]")?.dataset.pdSeat);
 function hero(id, meta, label, skills = []) {
@@ -97,9 +97,14 @@ function displayPlayer(data) {
 	const role = state.game.all?.[data.n - 1]?.role || data.role || (data.n === layoutSeat ? state.game.role : "");
 	p.identity = role || "cai";
 	p.identityShown = !!role;
+	const label = state.format.roles[role];
 	p.setIdentity(role || guess || "cai");
-	p.node.identity.classList.toggle("pd-can-mark", !role);
-	p.node.identity.title = role ? get.translation(role + "2") : "点击标记身份，仅自己可见";
+	if (state.format.id !== "identity") {
+		p.node.identity.firstChild.textContent = label?.[0] || "待";
+		p.node.identity.dataset.color = role === "blue" ? "falsezhu" : role === "red" ? "truezhu" : role || "cai";
+	}
+	p.node.identity.classList.toggle("pd-can-mark", !role && state.format.id === "identity");
+	p.node.identity.title = label || (state.format.id === "identity" ? "点击标记身份，仅自己可见" : "等待叫地主");
 	if (role === "zhu") game.zhu = p;
 	p.classList.toggle("pd-thinking", state.game.acting === data.n || !!state.game.waiting?.includes(data.n));
 }
@@ -162,13 +167,18 @@ function controlsFor(items) {
 function draft(items, g) {
 	ui.arena.classList.add("choose-character");
 	for (const [m] of items) hero(m.key, m.profile, m.label, m.info.split(" / "));
-	const dialog = ui.create.dialog("选择武将　·　" + get.translation(g.role + "2"), [items.map(([m]) => m.key), "character"]);
+	const preview = g.event === "bid";
+	const dialog = ui.create.dialog(preview ? "是否叫地主？　·　悬停或点击武将看技能" : "选择武将　·　" + state.format.roles[g.role], [items.map(([m]) => m.key), "character"]);
 	dialog.classList.add("pd-draft");
+	dialog.classList.toggle("pd-bid", preview);
 	const detail = ui.create.div(".pd-summary", ui.arena);
 	dialog.pdDetail = detail;
 	dialog.buttons.forEach((node, i) => {
 		const [m, index] = items[i];
-		action(node, m, index);
+		if (preview) {
+			node.dataset.preview = String(index);
+			node.onclick = null;
+		} else action(node, m, index);
 		const show = () => {
 			const bounds = ui.arena.getBoundingClientRect(),
 				top = dialog.getBoundingClientRect().top;
@@ -227,6 +237,10 @@ function choices(g) {
 		draft(items, g);
 		return;
 	}
+	if (g.event === "bid") {
+		const candidates = g.preview.map((m, i) => [m, i]);
+		draft(candidates, g);
+	}
 	const generic = [],
 		skills = [],
 		other = [];
@@ -259,7 +273,8 @@ function choices(g) {
 		activeDialog.buttons.forEach((node, i) => action(node, ...generic[i]));
 	}
 	controlsFor(skills);
-	controlsFor(other);
+	controlsFor(other.filter(([m]) => m.kind !== "passTrick"));
+	controlsFor(other.filter(([m]) => m.kind === "passTrick"));
 	ui.updatehl();
 	ui.updatec();
 }
@@ -449,7 +464,7 @@ function events(g) {
 			p.popup(clean(e.text), "wood");
 			for (const target of e.targets || [e.to]) if (target && target !== e.from) p.line(player(target), "green");
 			skillNotice(e);
-		} else if (e.kind === "skillChoice") {
+		} else if (e.kind === "skillChoice" || e.kind === "bid") {
 			p.popup(clean(e.text));
 			skillNotice(e);
 		}
@@ -484,14 +499,14 @@ function render(data) {
 	showHarvest(g);
 	choices(g);
 	const seat = state.roster[g.acting - 1];
-	const waiting = g.drafting && !g.acting ? (g.waiting?.length ? "等待 " + g.waiting.length + " 人选将，选齐后亮将" : "正在分配武将") : seat ? seat.name + (!seat.connected && !seat.bot && !seat.auto && g.drafting ? " 等待重连…" : seat.bot || seat.auto || !seat.connected ? " 正在思考…" : " 正在操作…") : "";
+	const waiting = g.drafting && !g.acting ? (g.waiting?.length ? "等待 " + g.waiting.length + " 人选将，选齐后亮将" : "正在分配武将") : seat ? seat.name + (!seat.connected && !seat.bot && !seat.auto && (g.drafting || state.format.id !== "identity") ? " 等待重连…" : seat.bot || seat.auto || !seat.connected ? " 正在思考…" : " 正在操作…") : "";
 	statusLine.textContent = g.report ? g.report.summary : activeDialog || (bounty && (!g.ticket || g.moves?.some(m => m.info?.harvestIndex != null))) ? "" : g.ticket ? [g.prompt, g.skill].filter(Boolean).join("　") : g.paused ? "已暂停" : waiting;
 	ui.arena.dataset.ticket = String(g.ticket || "");
 	if (lastTurn !== g.turn) {
 		lastTurn = g.turn;
 		_status.currentPhase = g.turn ? player(g.turn) : undefined;
 	}
-	phaseLine.textContent = g.report ? "" : (state.watch ? (state.view ? state.view + "号视角" : "全身份观战") + "　" : "") + (g.round ? "第" + g.round + "轮　" + (g.phaseName ? g.phaseName + "阶段　" : "") + "牌堆 " + g.left : "选将中");
+	phaseLine.textContent = g.report ? "" : (state.watch ? (state.view ? state.view + "号视角" : "全身份观战") + "　" : "") + state.format.name + "　" + (g.round ? "第" + g.round + "轮　" + (g.phaseName ? g.phaseName + "阶段　" : "") + "牌堆 " + g.left : "选将中");
 	events(g);
 	settleCards(g);
 }
@@ -500,7 +515,13 @@ function sendChoice(event) {
 	const badge = event.target.closest(".player[data-pd-seat] > .identity");
 	if (badge) {
 		event.stopImmediatePropagation();
-		if (!badge.parentNode.identityShown) ui.click.identity.call(badge, event);
+		if (state.format.id === "identity" && !badge.parentNode.identityShown) ui.click.identity.call(badge, event);
+		return;
+	}
+	const preview = event.target.closest("[data-preview]");
+	if (preview) {
+		event.stopImmediatePropagation();
+		notify("inspect", { ticket: currentTicket, index: Number(preview.dataset.preview) });
 		return;
 	}
 	const node = event.target.closest("[data-choice]");
@@ -564,7 +585,8 @@ function setup() {
 	lib.config.link_style2 = "chain";
 	lib.config.jiu_effect = true;
 	lib.config.animation = true;
-	game.prepareArena(8);
+	const size = Number(location.hash.slice(1));
+	game.prepareArena([2, 3, 4, 8].includes(size) ? size : 8);
 	players = game.players.slice();
 	// 对局设置交给外层房间，跳过不适用的本地武将包菜单。
 	ui.create.menu = () => {};
@@ -592,12 +614,12 @@ function setup() {
 	window.addEventListener(
 		"contextmenu",
 		e => {
-			const candidate = e.target.closest(".pd-draft [data-choice]");
+			const candidate = e.target.closest(".pd-draft [data-choice], .pd-draft [data-preview]");
 			const n = bySeat(e.target);
 			if (!candidate && !n) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
-			if (candidate) notify("inspect", { ticket: currentTicket, index: Number(candidate.dataset.choice) });
+			if (candidate) notify("inspect", { ticket: currentTicket, index: Number(candidate.dataset.choice ?? candidate.dataset.preview) });
 			else notify("detail", { i: n - 1 });
 		},
 		true

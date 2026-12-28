@@ -3,7 +3,7 @@
 		<dialog ref="panel" class="pd-online" aria-labelledby="pd-online-title" @click.self="panel?.close()" @keydown.stop>
 			<section>
 				<h1 id="pd-online-title">联机</h1>
-				<p class="subtitle">牌搭子 · 军争八人场</p>
+				<p class="subtitle">军争 · 斗地主 · 2v2 · 单挑</p>
 				<nav>
 					<a href="http://127.0.0.1:8094/" class="host" referrerpolicy="no-referrer">
 						<strong>做主机</strong>

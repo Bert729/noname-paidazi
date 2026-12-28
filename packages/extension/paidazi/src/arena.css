@@ -353,6 +353,13 @@ body {
 #arena.choose-character #control:not(.controloverflow) {
 	bottom: 74px !important;
 }
+#arena .pd-bid {
+	transform: translateY(-48px) !important;
+}
+#arena .pd-draft [data-preview] {
+	opacity: 1;
+	cursor: help;
+}
 @media (max-height: 540px) {
 	#arena:not(.choose-character) #control:not(.controloverflow) {
 		bottom: 135px !important;
@@ -378,6 +385,11 @@ body {
 }
 #arena #control .control > [data-choice] + [data-choice] {
 	margin-left: 14px;
+}
+#arena #control .control > [data-action="passTrick"] {
+	color: #ffe095;
+	box-shadow: inset 0 0 0 1px #ddac58aa;
+	border-radius: 7px;
 }
 #arena .pd-options .button[data-choice] {
 	margin: 7px;

@@ -7,22 +7,24 @@ const roleNames = { zhu: "主公", fan: "反贼", nei: "内奸", zhong: "忠臣"
 export class Match {
 	constructor(room, options) {
 		this.room = room;
-		this.config = room.config;
-		// 大厅席位用于重连和房主权限。局内从随机主公起顺时针编号，原有相邻关系不变。
+		this.format = options.format;
+		this.native = options.native;
+		this.config = this.native ? { ...room.config, mode: "native", muted: true, cross: false } : room.config;
+		// 大厅席位用于重连和房主权限。2v2 仅允许轮转半圈，保持大厅中的一四、二三分组。
 		const pinned = options.lock;
 		const candidates = room.roster.map((_, i) => i).filter(i => !pinned?.role || (pinned.role === "zhu") === (i === pinned.seat - 1));
-		this.offset = take(candidates);
-		this.options = { ...options, lock: pinned && { ...pinned, seat: this.seat(pinned.seat - 1) } };
+		this.offset = take(this.format.id === "versus" ? [0, 2] : candidates);
+		this.drafting = true;
+		this.options = { ...options, speed: this.config.speed, bots: this.botSeats(), lock: pinned && { ...pinned, seat: this.seat(pinned.seat - 1) } };
 		this.tickets = new Map();
 		this.blocked = new Map();
 		this.automatic = [];
 		this.waiting = new Set();
-		this.models = new Models(room.config, room.key, this.roster);
+		this.models = new Models(this.config, this.native ? "" : room.key, this.roster);
 		this.minds = this.roster.map((s, i) => mind(i + 1, s.persona, this.config.cross ? room.memory[s.name] || [] : []));
 		this.events = [];
 		this.logs = [];
 		this.chats = [];
-		this.drafting = true;
 		this.next = 0;
 		this.chatTrace = [];
 		this.pendingTalk = [];
@@ -33,13 +35,22 @@ export class Match {
 		this.stats = this.roster.map((s, i) => ({ seat: i + 1, name: s.name, damage: 0, taken: 0, heal: 0, skills: 0, turns: 0, life: 0 }));
 	}
 	seat(lobbyIndex) {
-		return lobbyIndex < 0 ? 0 : ((lobbyIndex - this.offset + 8) % 8) + 1;
+		return lobbyIndex < 0 ? 0 : ((lobbyIndex - this.offset + this.format.size) % this.format.size) + 1;
 	}
 	lobby(n) {
-		return (n - 1 + this.offset) % 8;
+		return (n - 1 + this.offset) % this.format.size;
 	}
 	get roster() {
 		return this.room.roster.slice(this.offset).concat(this.room.roster.slice(0, this.offset));
+	}
+	botSeats() {
+		if (!this.native || this.format.id !== "identity") return [];
+		return this.roster.flatMap((s, i) => (s.bot || s.auto || (!s.connected && !this.drafting) ? [i + 1] : []));
+	}
+	/** 更新引擎中由本体接管的座位，保留真人正在进行的操作。 */
+	syncControls(step = false) {
+		if (!this.native || this.closed || this.report || !this.engine) return;
+		this.engine.page.evaluate(args => window.paidaziControls?.(args), { bots: this.botSeats(), paused: this.paused, step, speed: this.room.config.speed }).catch(e => this.fail(e.message));
 	}
 	async start() {
 		try {
@@ -53,7 +64,10 @@ export class Match {
 				}
 			);
 			if (this.closed || this.report || this.error) await engine.close();
-			else this.engine = engine;
+			else {
+				this.engine = engine;
+				this.syncControls();
+			}
 		} catch (e) {
 			this.fail(e.message);
 		}
@@ -90,7 +104,7 @@ export class Match {
 			delete data.skill;
 		}
 		if (spectator && !watch) data.all = f.private;
-		if (host) {
+		if (host && !this.native) {
 			data.usage = this.models.usage;
 			if (this.blocked.size) data.blocked = Array.from(this.blocked, ([id, { seat, reason }]) => ({ id, seat, reason }));
 			if (this.report) data.traces = this.minds.map(m => m.trace);
@@ -119,7 +133,7 @@ export class Match {
 		e.seq = this.events.length + 1;
 		e.at = Date.now();
 		this.events.push(e);
-		for (const m of this.minds) learn(m, e, this.frame.board);
+		if (!this.native) for (const m of this.minds) learn(m, e, this.frame.board);
 		const a = this.stats[e.from - 1],
 			b = this.stats[e.to - 1];
 		if (e.kind === "phase" && a) a.turns++;
@@ -132,7 +146,7 @@ export class Match {
 		if (e.kind === "die" && a) a.life = e.round || 1;
 		this.logs.push(e);
 		if (e.kind === "chat") this.chats.push(e);
-		if (this.frame.type !== "over" && !e.ai) this.schedule(e);
+		if (!this.native && this.frame.type !== "over" && !e.ai) this.schedule(e);
 	}
 	chat(n, text, ai = false) {
 		if (!this.frame || this.closed || this.report || !text) return;
@@ -257,6 +271,8 @@ export class Match {
 			return 0;
 		}
 		if (d.type !== "ask") {
+			if (this.native && !this.drafting) this.acting = d.acting || 0;
+			if (d.events.some(e => e.kind === "start")) this.syncControls();
 			this.room.update();
 			return 0;
 		}
@@ -265,16 +281,20 @@ export class Match {
 			s = this.roster[n - 1],
 			v = projection(d, n);
 		if (this.drafting) this.waiting.add(n);
-		this.acting = this.drafting && n !== 1 ? 0 : n;
+		this.acting = this.drafting && d.event !== "bid" && (this.format.id !== "identity" || n !== 1) ? 0 : n;
 		if (this.paused) this.room.update();
 		await this.gate();
 		if (this.closed) return 0;
 		let index;
-		if (!s.bot && !s.auto && (this.drafting || (s.connected && d.moves.length > 1))) {
+		if (!s.bot && !s.auto && (this.drafting || ((s.connected || this.format.id !== "identity") && d.moves.length > 1))) {
 			index = await new Promise(resolve => {
-				this.tickets.set(n, { seat: n, id: ++this.next, length: d.moves.length, resolve, offer: { event: v.event, moves: v.moves, prompt: v.prompt, skill: v.skill } });
+				this.tickets.set(n, { seat: n, id: ++this.next, length: d.moves.length, resolve, offer: { event: v.event, preview: d.preview, moves: v.moves, prompt: v.prompt, skill: v.skill } });
 				this.room.update();
 			});
+		}
+		if (index == null && this.native) {
+			// 引擎对仍处于选择中的座位切换托管。单选和断线代选武将无需启动模型。
+			index = d.moves.length === 1 || this.drafting ? 0 : -1;
 		}
 		if (index == null && !this.closed) {
 			this.room.update();
@@ -311,6 +331,7 @@ export class Match {
 		return index ?? 0;
 	}
 	takeover(n) {
+		this.syncControls();
 		const old = this.tickets.get(n);
 		if (old) {
 			this.tickets.delete(n);
@@ -320,24 +341,28 @@ export class Match {
 	finish() {
 		const f = this.frame,
 			alive = f.board.filter(p => !p.dead);
-		const side = alive.some(p => p.role === "zhu") ? "主忠" : alive.length === 1 && alive[0].role === "nei" ? "内奸" : "反贼";
+		const identity = this.format.id === "identity";
+		const winner = alive.every(p => p.role === alive[0]?.role) ? alive[0]?.role : undefined;
+		const side = !identity ? this.format.roles[winner] || "平局" : alive.some(p => p.role === "zhu") ? "主忠" : alive.length === 1 && alive[0].role === "nei" ? "内奸" : "反贼";
 		this.acting = 0;
 		for (const [i, p] of f.board.entries()) {
 			const m = this.minds[i],
 				s = this.stats[i],
 				v = { role: p.role, board: f.board.map(x => ({ ...x, role: x.role === "zhu" ? "zhu" : "" })) };
-			const prediction = Object.entries(guesses(m, v));
+			const prediction = this.native ? [] : Object.entries(guesses(m, v));
 			const correct = prediction.filter(([key, val]) => Object.entries(val).sort((a, b) => b[1] - a[1])[0][0] === f.board[key - 1].role).length;
-			const won = side === "主忠" ? ["zhu", "zhong"].includes(p.role) : side === roleNames[p.role];
+			const won = !identity ? p.role === winner : side === "主忠" ? ["zhu", "zhong"].includes(p.role) : side === roleNames[p.role];
 			Object.assign(s, { hero: p.hero, role: p.role, won, life: s.life || f.round, accuracy: Math.round((100 * correct) / (prediction.length || 1)), ms: Math.round(m.trace.reduce((sum, t) => sum + t.ms, 0) / (m.trace.length || 1)) });
-			for (const group of [p.hero, p.role]) {
+			const groups = [p.hero, p.role].map(key => (identity ? key : this.format.id + "/" + key));
+			s.groups = groups;
+			for (const group of groups) {
 				const rec = (this.room.totals[group] ??= { games: 0, wins: 0 });
 				rec.games++;
 				rec.wins += Number(won);
 			}
 			if (this.config.cross && this.roster[i].bot) this.room.memory[s.name] = m.history.slice(-6).map(e => ({ kind: e.kind, who: this.roster[e.from - 1]?.name, other: this.roster[e.to - 1]?.name, text: e.kind === "chat" ? e.text : "" }));
 		}
-		this.report = { side, rounds: f.round, stats: this.stats, totals: this.room.totals, summary: side + "获胜，" + this.stats.slice().sort((a, b) => b.damage - a.damage)[0].name + "造成伤害最多" };
+		this.report = { format: this.format.id, roles: this.format.roles, side, rounds: f.round, stats: this.stats, totals: this.room.totals, summary: (side === "平局" ? "平局，" : side + "获胜，") + this.stats.slice().sort((a, b) => b.damage - a.damage)[0].name + "造成伤害最多" };
 		clearTimeout(this.talkTimer);
 		this.models.abort.abort();
 		this.room.save();
@@ -354,8 +379,8 @@ export class Match {
 				mode: this.config.mode,
 				fast: this.config.mode === "pure" && this.config.fast,
 				automatic: this.automatic,
-				description: "traces 按座位顺序记录选择。options 和 kinds 为候选标签和类型，index 为本步选择，selected 为点击前已选编号，均从 0 开始。重排时 engineIndices 将候选编号映射回引擎编号。automatic 单列单选和选满后的自动提交。issues 记录重试或人工干预原因。reason 为模型战术短评或本地规则，alternative 与 tradeoff 为模型提供的备选操作与代价，plan 为计划，target 为集火意向，suspect 为疑反座位，guesses 为本地身份估计，scores 为本地候选评分。发言记录含模型给出的简短交流目的或沉默原因。以上不含模型内部推理。",
-				seats: this.minds.map((m, i) => ({ seat: i + 1, name: this.stats[i].name, hero: heroes[this.stats[i].hero], role: roleNames[this.stats[i].role], decisions: m.trace.length, modelDecisions: m.trace.filter(t => t.via === "模型").length, spoken: this.chats.filter(t => t.ai && t.from === i + 1).length })),
+				description: this.native ? "本体原生 AI 或全真人对局，未请求模型。操作结果和技能记录见 events。" : "traces 按座位顺序记录选择。options 和 kinds 为候选标签和类型，index 为本步选择，selected 为点击前已选编号，均从 0 开始。重排时 engineIndices 将候选编号映射回引擎编号。automatic 单列单选和选满后的自动提交。issues 记录重试或人工干预原因。reason 为模型战术短评或本地规则，alternative 与 tradeoff 为模型提供的备选操作与代价，plan 为计划，target 为集火意向，suspect 为疑反座位，guesses 为本地身份估计，scores 为本地候选评分。发言记录含模型给出的简短交流目的或沉默原因。以上不含模型内部推理。",
+				seats: this.minds.map((m, i) => ({ seat: i + 1, name: this.stats[i].name, hero: heroes[this.stats[i].hero], role: this.format.roles[this.stats[i].role], decisions: m.trace.length, modelDecisions: m.trace.filter(t => t.via === "模型").length, spoken: this.chats.filter(t => t.ai && t.from === i + 1).length })),
 				conversation: this.chatTrace,
 			},
 			heroes,

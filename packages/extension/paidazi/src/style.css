@@ -157,6 +157,73 @@ main {
 .welcome input {
 	width: 180px;
 }
+.welcome.tables {
+	margin-top: clamp(8px, 4vh, 50px);
+	padding: clamp(24px, 4vw, 52px);
+}
+.tables h1 {
+	font-size: clamp(34px, 4vw, 46px);
+	margin: 12px 0 24px;
+}
+.formats {
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: 12px;
+}
+.formats input {
+	position: absolute;
+	opacity: 0;
+	width: 1px;
+	pointer-events: none;
+}
+.formats span {
+	display: grid;
+	gap: 8px;
+	padding: 17px 10px;
+	border: 1px solid #ecdbaa45;
+	border-radius: 10px;
+	text-align: center;
+	cursor: pointer;
+	background: #0b211f80;
+}
+.formats input:checked + span {
+	background: #eac47d20;
+	border-color: var(--gold);
+	color: var(--gold);
+}
+.formats input:focus-visible + span,
+.formats label:hover span {
+	outline: 2px solid #ffdf9d80;
+}
+.tables #rules {
+	color: #e1e6d8;
+	margin-top: 16px;
+	min-height: 3em;
+}
+.tables .row {
+	gap: 15px;
+	margin: 0 0 26px;
+}
+.tables #bot-options {
+	border-top: 1px solid var(--line);
+	padding-top: 20px;
+}
+#policy {
+	font-size: 0.92em;
+}
+@media (min-width: 1051px) {
+	.grid[data-size="2"] {
+		grid-template-columns: repeat(2, 1fr);
+	}
+	.grid[data-size="3"] {
+		grid-template-columns: repeat(3, 1fr);
+	}
+}
+@media (max-width: 670px) {
+	.formats {
+		grid-template-columns: repeat(2, 1fr);
+	}
+}
 .eyebrow {
 	color: #80d8b2;
 	font-weight: bold;

@@ -4,6 +4,13 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { extname, resolve, sep } from "node:path";
 
+// 牌桌类型与模型设置分开，只有军争允许机器人补位。
+export const formats = {
+	identity: { id: "identity", name: "军争八人", size: 8, roles: { zhu: "主公", fan: "反贼", zhong: "忠臣", nei: "内奸" }, hint: "主公先选，其余七人同时暗选。空位由无名杀 AI 补齐。" },
+	doudizhu: { id: "doudizhu", name: "斗地主", size: 3, roles: { zhu: "地主", fan: "农民" }, hint: "欢乐斗地主 · 看将叫地主，地主最多增加三个候选位，获得飞扬和跋扈。" },
+	versus: { id: "versus", name: "2v2", size: 4, roles: { red: "红方", blue: "蓝方" }, hint: "一四对二三 · 首位首轮少摸一张，四号位起手多一张。" },
+	single: { id: "single", name: "单挑 SOLO", size: 2, roles: { zhu: "先手", fan: "后手" }, hint: "点将单挑 · 随机先手，双方各选一将，同时亮将，一局定胜负。" },
+};
 export const root = fileURLToPath(new URL("../../../../", import.meta.url));
 export const dist = resolve(root, "dist");
 export const table = JSON.parse(readFileSync(resolve(root, "apps/core/noname/init/local-whitelist.json"), "utf8"));
@@ -35,8 +42,15 @@ export async function launchEngine(options, receive, error, progress = () => {})
 				if (!msg.text().includes("Failed to load resource")) console.log(msg.text().slice(0, 500));
 			});
 		const config = JSON.parse(await readFile(resolve(dist, "game/config.json"), "utf8"));
-		Object.assign(config, { show_splash: "off", new_tutorial: true, mode: "identity", extensions: [], extension_auto_import: false, auto_confirm: true, auto_skill: false, auto_mark_identity: false, animation: false, game_speed: "vvfast", duration: 10, background_audio: false, background_speak: false, background_music: "music_off", touchscreen: false, show_auto: false, auto_choose: true, confirm_exit: false });
+		// 隔离页不打开单机录像菜单，未初始化其录像索引。复盘由房间统一记录。
+		Object.assign(config, { video: "0", show_splash: "off", new_tutorial: true, mode: options.format.id, extensions: [], extension_auto_import: false, auto_confirm: true, auto_skill: false, auto_mark_identity: false, animation: false, game_speed: "vvfast", duration: 10, background_audio: false, background_speak: false, background_music: "music_off", touchscreen: false, show_auto: false, auto_choose: true, confirm_exit: false });
 		Object.assign(config.mode_config.identity, { player_number: 8, identity_mode: "normal", double_nei: false, double_character: false, enable_commoner: false, enhance_zhu: false, change_card: "disabled", change_identity: false, free_choose: false, enable_year_limit: false, auto_mark_identity: false, show_identity_on_death: true });
+		for (const [key, values] of Object.entries({
+			doudizhu: { doudizhu_mode: "huanle", change_card: "disabled", feiyang_version: "online", enhance_dizhu: "off", enhance_nongmin: "online" },
+			versus: { versus_mode: "two", two_assign: false, two_phaseswap: false, replace_handcard_two: true, replace_two: false },
+			single: { single_mode: "dianjiang", single_control: false, double_character: false },
+		}))
+			Object.assign((config.mode_config[key] ??= {}), values);
 		let loaded = 0;
 		const imports = (await readFile(resolve(dist, "index.html"), "utf8")).match(/<script type="importmap">[\s\S]*?<\/script>/)[0];
 		// 引擎运行在无网络出口的独立页面，不给访客提供原版文件服务。

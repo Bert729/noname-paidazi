@@ -2,7 +2,10 @@
 export default async function preload({ lib, game, get, ui, _status }) {
 	await (await import("/noname/init/browser.js")).default({ lib, game });
 	const send = window.paidazi,
-		{ table, pool, lock, alternate, lordOnly: only } = window.matchSetup;
+		{ table, pool, lock, alternate, lordOnly: only, format, native, bots } = window.matchSetup;
+	const mode = format.id;
+	const automated = new Set(bots);
+	const position = p => (mode === "versus" ? (p.side ? "red" : "blue") : p.identity);
 	const roles = ["zhu", "zhong", "zhong", "fan", "fan", "fan", "fan", "nei"];
 	const seats = [],
 		seen = new WeakSet(),
@@ -44,7 +47,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			linked: p.isLinked(),
 			wine: Number(p.storage.jiu) || 0,
 			turned: p.isTurnedOver(),
-			role: final || p === game.zhu || p.identityShown || p.isDead() ? p.identity : "",
+			role: final || p === game.zhu || p.identityShown || p.isDead() ? position(p) : "",
 			count: p.countCards("h"),
 			equip: p.getCards("e").map(tr),
 			gear: p.getCards("e").map(card),
@@ -53,7 +56,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			skills: p.name
 				? p
 						.getSkills()
-						.filter(s => lib.translate[s + "_info"] && !lib.skill[s]?.charlotte)
+						.filter(s => lib.translate[s + "_info"] && (!lib.skill[s]?.charlotte || (mode === "doudizhu" && ["feiyang", "bahu"].includes(s))))
 						.map(skillText)
 				: [],
 			marks: Object.keys(p.marks || {})
@@ -85,7 +88,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		turn: seat(_status.currentPhase),
 		left: ui.cardPile?.childElementCount || 0,
 		events: pending.splice(0),
-		private: seats.map(p => ({ role: p.identity, hand: hand(p) })),
+		private: seats.map(p => ({ role: position(p), hand: hand(p) })),
 	});
 	function log(kind, p, target, text = "", amount = 0) {
 		pending.push({ kind, from: seat(p), to: seat(target), text, amount, round: game.roundNumber || 0 });
@@ -216,21 +219,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	}
 	async function draft() {
 		seats.push(...game.players);
-		if (seats.length !== 8) throw Error("军八需要八个座位");
+		if (seats.length !== format.size) throw Error(format.name + "的引擎座位不匹配，实际 " + seats.length);
 		lib.init.onfree();
-		const ids = ["zhu", ...roles.slice(1).randomSort()];
-		if (lock?.role && ids.includes(lock.role)) {
-			const i = ids.indexOf(lock.role),
-				j = lock.seat - 1;
-			[ids[i], ids[j]] = [ids[j], ids[i]];
-		}
-		for (const [i, p] of seats.entries()) {
-			p.identity = ids[i];
-			p.isZhu = p.identity === "zhu";
-			p.identityShown = p.isZhu;
-			if (p.isZhu) game.zhu = p;
-			p.setIdentity(p.isZhu ? "zhu" : "cai");
-		}
 		const reserved = Object.values(table.常备主);
 		const idsOK = pool.filter(id => lib.character[id]);
 		const family = id => Object.keys(alternate).find(k => alternate[k] === id) || id;
@@ -238,10 +228,15 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const choices = id => [id, alternate[id]].filter(x => idsOK.includes(x));
 		const quota = { zhu: 10, fan: 7, zhong: 8, nei: 9 };
 		const fixed = p => lock?.hero && lock.seat === seat(p);
+		const candidate = id => ({ kind: "hero", key: id, label: title(id), info: lib.character[id].skills.map(skillText).join(" / "), profile: profile(id) });
 		const ask = async (p, group) => {
 			const options = fixed(p) ? [lock.hero] : group.flatMap(choices);
 			if (!options.length) throw Error("当前将池中可选武将不足");
-			const moves = options.map(id => ({ kind: "hero", key: id, label: title(id), info: lib.character[id].skills.map(skillText).join(" / "), profile: profile(id) }));
+			if (automated.has(seat(p))) {
+				const id = fixed(p) ? lock.hero : options.randomGet();
+				return { p, id, faction: lib.character[id].group === "shen" ? ["wei", "shu", "wu", "qun"].randomGet() : null };
+			}
+			const moves = options.map(candidate);
 			const index = await send({ type: "ask", ...state(), seat: seat(p), event: "chooseCharacter", prompt: "请选择武将", moves });
 			const id = options[index] || options[0];
 			let faction;
@@ -255,13 +250,68 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const revealPick = ({ p, id, faction }) => {
 			unused.remove(family(id));
 			p.init(id);
-			if (p === game.zhu) {
+			if (p === game.zhu && (mode === "identity" || (mode === "doudizhu" && !p.isInitFilter("noZhuHp")))) {
 				p.maxHp++;
 				p.hp++;
 				p.update();
 			}
 			if (faction) p.changeGroup(faction, false, false);
 		};
+		if (mode !== "identity") {
+			const available = unused.filter(id => !only.includes(id)).randomSort();
+			const count = mode === "doudizhu" ? 4 : 6;
+			const hands = seats.map(() => []);
+			for (let round = 0; round < count; round++) {
+				for (const hand of hands) if (available.length) hand.push(available.pop());
+			}
+			let first = seats[0];
+			if (mode === "doudizhu") {
+				// 大厅已随机轮转。仅向叫分者展示其手中的候选将，前两人都不叫时第三人当地主。
+				for (const [i, p] of seats.entries()) {
+					first = p;
+					if (i === 2) break;
+					const preview = hands[i].flatMap(choices).map(candidate);
+					const moves = ["不叫", "叫地主"].map(label => ({ label, kind: "control", key: label }));
+					const index = await send({ type: "ask", ...state(), seat: seat(p), event: "bid", prompt: "是否叫地主？", preview, moves });
+					log("bid", p, null, moves[index].label);
+					if (index === 1) break;
+				}
+				hands[seat(first) - 1].push(...available.splice(0, 3));
+			}
+			if (mode === "versus") {
+				_status.firstAct = first;
+				for (const [i, p] of seats.entries()) {
+					p.side = i === 0 || i === 3;
+					p.identityShown = true;
+					p.ai.shown = 1;
+				}
+			} else {
+				game.zhu = first;
+				for (const p of seats) {
+					p.identity = p === first ? "zhu" : "fan";
+					p.showIdentity();
+				}
+			}
+			const picks = await Promise.all(seats.map((p, i) => ask(p, hands[i])));
+			for (const pick of picks) revealPick(pick);
+			_status.characterlist = unused.filter(id => !only.includes(id)).flatMap(choices);
+			log("start", first, null, format.roles[position(first)] + "先行");
+			await send({ type: "sync", ...state() });
+			return;
+		}
+		const ids = ["zhu", ...roles.slice(1).randomSort()];
+		if (lock?.role && ids.includes(lock.role)) {
+			const i = ids.indexOf(lock.role),
+				j = lock.seat - 1;
+			[ids[i], ids[j]] = [ids[j], ids[i]];
+		}
+		for (const [i, p] of seats.entries()) {
+			p.identity = ids[i];
+			p.isZhu = p.identity === "zhu";
+			p.identityShown = p.isZhu;
+			if (p.isZhu) game.zhu = p;
+			p.setIdentity(p.isZhu ? "zhu" : "cai");
+		}
 		// 先公布主公。其余七人按同名组无放回分发，池子不足时轮流各发一组。
 		const shuffled = unused.slice().randomSort();
 		const first = shuffled.filter(id => reserved.includes(id)).slice(0, 4);
@@ -282,6 +332,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		await send({ type: "sync", ...state() });
 	}
 	const visible = node => node?.isConnected && !node.classList.contains("hidden") && !node.classList.contains("removing") && !node.classList.contains("disabled") && node.style.display !== "none";
+	// 隔离各座位的“不无懈”。本机原生按钮只有一份，直接点击会连带跳过其他真人。
+	const passed = new WeakMap();
 	function legal(e, p) {
 		const list = [],
 			run = [];
@@ -339,6 +391,21 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				add({ kind, key: String(item.link), label: plain(item.innerText) || tr(item.link), info: skill ? skillText(item.link) : "" }, () => item.click());
 			}
 		}
+		const cancel = list.findIndex(m => m.kind === "cancel");
+		if (cancel >= 0 && e.type === "wuxie" && !e.skill && e.state > 0 && e.info_map?.tempnowuxie) {
+			const origin = e.getParent("useCard", true);
+			if (origin && origin.card?.name === e.info_map.card?.name && !list.some(m => m.selected)) {
+				if (passed.get(origin)?.has(p)) return { list, run, skip: run[cancel] };
+				if (!automated.has(seat(p))) {
+					const name = tr(origin.card.name);
+					add({ kind: "passTrick", key: origin.card.name, label: "不无懈" + name, info: "仅跳过这张" + name + "剩余目标的无懈询问" }, () => {
+						if (!passed.has(origin)) passed.set(origin, new Set());
+						passed.get(origin).add(p);
+						run[cancel]();
+					});
+				}
+			}
+		}
 		return { list, run };
 	}
 	async function tick() {
@@ -346,7 +413,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const e = _status.event,
 			p = e?.player;
 		if (!seat(p)) return;
-		const { list, run } = legal(e, p);
+		const { list, run, skip } = legal(e, p);
+		if (skip) return skip();
 		if (!list.length) {
 			if (++lastWait === 150)
 				console.warn(
@@ -365,25 +433,56 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			const prompt = [plain(caption) || tr(e.name), typeof e.prompt2 === "string" ? plain(e.prompt2) : "", ...(Array.isArray(e.choiceList) ? e.choiceList.map(plain) : [])].filter(Boolean).join("　");
 			const index = await send({ type: "ask", ...state(), seat: seat(p), event: e.name, id: steps.get(e), phase: e.type === "phase", skill: tr(e.skill), prompt, moves: list });
 			if (done || e !== _status.event || !_status.paused) return;
+			if (index === -1 && native) {
+				if (!_status.auto) ui.click.auto("forced");
+				return;
+			}
 			const now = legal(e, p);
 			if (run[index] && JSON.stringify(now.list[index]) === JSON.stringify(list[index])) now.run[index]();
 		} finally {
 			busy = false;
 		}
 	}
+	let paused = false,
+		stepOnce = false,
+		pace = window.matchSetup.speed || 1;
+	window.paidaziControls = args => {
+		automated.clear();
+		for (const n of args.bots) automated.add(n);
+		pace = args.speed || 1;
+		paused = args.paused;
+		stepOnce = args.step;
+		if (paused && !stepOnce) game.pause2();
+		else game.resume2();
+	};
 	lib.arenaReady.push(() => {
 		lib.config.version = lib.version;
-		lib.config.duration = 12;
-		game.chooseCharacter = () =>
+		lib.config.duration = native ? 100 : 12;
+		if (native) {
+			game.globalEventHandlers.pushHandler("useCard", (e, { state }) => {
+				if (state !== "begin" || seen.has(e) || !automated.has(seat(e.player))) return;
+				if (stepOnce) {
+					stepOnce = false;
+					game.pause2();
+				} else if (!paused) {
+					game.pause2();
+					setTimeout(() => {
+						if (!paused) game.resume2();
+					}, 480 / pace);
+				}
+			});
+		}
+		game[mode === "versus" ? "chooseCharacterTwo" : "chooseCharacter"] = () =>
 			game.createEvent("chooseCharacter", false).setContent(async () => {
 				await draft();
 			});
-		// 身份模式原生评价可引用真实暗身份。引擎的辅助提示只保留公开立场。
-		get.rawAttitude = get.realAttitude = (from, to) => {
-			if (from === to) return 5;
-			if (to !== game.zhu || from !== game.me) return 0;
-			return from.identity === "fan" ? -5 : 5;
-		};
+		// 自定义决策保留公开立场提示，原生托管使用模式自带的态度与选牌逻辑。
+		if (!native && mode === "identity")
+			get.rawAttitude = get.realAttitude = (from, to) => {
+				if (from === to) return 5;
+				if (to !== game.zhu || from !== game.me) return 0;
+				return from.identity === "fan" ? -5 : 5;
+			};
 		for (const key of ["wuguContentBefore", "wuguContentAfter"]) game.globalEventHandlers.pushHandler(key, harvestStep);
 		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "damage", "recover", "die", "dying", "useSkill", "logSkillBegin", "gainPlayerCard", "judge", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
 		for (const key of ["chooseToCompare", "chooseToCompareMultiple", "chooseToCompareMeanwhile"]) game.globalEventHandlers.pushHandler(key, compareStep);
@@ -396,7 +495,14 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		for (const key of names)
 			if (/^(choose|discardPlayerCard|gainPlayerCard)/.test(key))
 				game.globalEventHandlers.pushHandler(key, (e, { state: stage }) => {
-					if (stage === "begin" && seat(e.player) && e.player !== game.me) game.swapControl(e.player);
+					if (stage !== "begin" || !seat(e.player)) return;
+					if (automated.has(seat(e.player))) {
+						// 留给无名杀的非本机分支处理，避免把决策拆成一串模拟点击。
+						if (e.player === game.me && !_status.auto) ui.click.auto("forced");
+						return;
+					}
+					if (native && _status.auto) ui.click.auto("forced");
+					if (e.player !== game.me) game.swapControl(e.player);
 				});
 		lib.onover.push(() => {
 			done = true;
@@ -404,7 +510,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		});
 		setInterval(() => tick().catch(err => console.error(err.stack)), 20);
 		setInterval(() => {
-			if (!done && !busy && pending.length && seats.length === 8) send({ type: "sync", ...state() });
+			if (!done && !busy && pending.length && seats.length === format.size) send({ type: "sync", ...state() });
 		}, 300);
 	});
 }

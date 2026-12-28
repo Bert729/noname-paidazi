@@ -6,7 +6,7 @@ import { extname, resolve, sep } from "node:path";
 
 // 牌桌类型与模型设置分开，只有军争允许机器人补位。
 export const formats = {
-	identity: { id: "identity", name: "军争八人", size: 8, roles: { zhu: "主公", fan: "反贼", zhong: "忠臣", nei: "内奸" }, hint: "主公先选，其余七人同时暗选。空位由无名杀 AI 补齐。" },
+	identity: { id: "identity", name: "军争八人", size: 8, roles: { zhu: "主公", fan: "反贼", zhong: "忠臣", nei: "内奸" }, hint: "主公先选，其余七人同时暗选。空位由 AI 补齐。" },
 	doudizhu: { id: "doudizhu", name: "斗地主", size: 3, roles: { zhu: "地主", fan: "农民" }, hint: "欢乐斗地主 · 看将叫地主，地主最多增加三个候选位，获得飞扬和跋扈。" },
 	versus: { id: "versus", name: "2v2", size: 4, roles: { red: "红方", blue: "蓝方" }, hint: "一四对二三 · 首位首轮少摸一张，四号位起手多一张。" },
 	single: { id: "single", name: "单挑 SOLO", size: 2, roles: { zhu: "先手", fan: "后手" }, hint: "点将单挑 · 随机先手，双方各选一将，同时亮将，一局定胜负。" },

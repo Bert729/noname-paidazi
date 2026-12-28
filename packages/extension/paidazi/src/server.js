@@ -375,9 +375,11 @@ async function handle(ws, d) {
 		if (!match && d.type === "vacant" && j > 0 && s.bot && !room.watch) Object.assign(s, { name: "等待好友", bot: false, ready: false });
 		if (!match && s.bot && d.type === "edit") {
 			if (str(d.name) && room.roster.some(x => x !== s && x.name === str(d.name))) throw Error("这个昵称已经有人使用");
-			s.persona = room.people.find(p => p.name === d.persona) || s.persona;
+			if (!room.native) {
+				s.persona = room.people.find(p => p.name === d.persona) || s.persona;
+				s.model = str(d.model, 100);
+			}
 			s.name = str(d.name) || s.persona.name;
-			s.model = str(d.model, 100);
 			if (Object.hasOwn(heroes, d.avatar)) s.avatar = d.avatar;
 			room.profiles[j] = { name: s.name, persona: s.persona.name, model: s.model, avatar: s.avatar };
 			room.save();

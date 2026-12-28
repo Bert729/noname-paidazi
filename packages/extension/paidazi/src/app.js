@@ -28,6 +28,7 @@ let state = {},
 	locked = false;
 const roles = { zhu: "主公", zhong: "忠臣", fan: "反贼", nei: "内奸" };
 const modes = { local: "牌搭子本地规则", hybrid: "混合 · 关键决策", deep: "更多操作交给模型", pure: "纯模型 · 全部决策" };
+const strategies = { native: "无名杀原生 AI", configured: "自定义 AI" };
 const voices = new Map();
 function media(frame) {
 	if (!frame?.board || localStorage.getItem("pd-voice") !== "on") {
@@ -485,24 +486,34 @@ function messages(g) {
 			.join("") || '<p class="empty">' + (chatting ? "还没有人发言" : "等待开局") + "</p>";
 	if (follow) log.scrollTop = log.scrollHeight;
 }
+function showModelSettings(visible) {
+	for (const button of nav.querySelectorAll('[data-c="settings"], [data-c="persona"]')) button.hidden = !visible;
+}
 function setupTable() {
 	const formats = edit.formats;
 	if (!formats) {
 		main.innerHTML = '<section class="welcome"><h2>联机服务需要重启</h2><p>请先停止旧版牌搭子，再运行启动牌搭子.cmd。</p></section>';
 		return;
 	}
+	const previous = $('input[name="format"]:checked');
+	const nick = val("nick") ?? localStorage.getItem("pd-host") ?? "房主";
+	const option = (f, ai = "") => {
+		const checked = previous ? previous.value === f.id && previous.dataset.ai === ai : ai === "native";
+		const subtitle = strategies[ai] || f.size + " 人 · 真人";
+		return `<label${ai ? ' class="military"' : ""}><input type="radio" name="format" value="${f.id}" data-ai="${ai}" ${checked ? "checked" : ""}><span><strong>${esc(f.name)}</strong><small>${subtitle}</small></span></label>`;
+	};
 	main.innerHTML = `<section class="welcome tables"><div class="eyebrow">无名杀 · 好友联机</div><h1>创建牌桌</h1>
-	<div class="formats" role="radiogroup" aria-label="选择模式">${formats.map((f, i) => `<label><input type="radio" name="format" value="${f.id}" ${i === 0 ? "checked" : ""}><span><strong>${esc(f.name)}</strong><small>${f.size} 人 · ${i === 0 ? "可补位" : "真人"}</small></span></label>`).join("")}</div>
-	<p id="rules" aria-live="polite"></p><div class="row"><input id="nick" aria-label="你的昵称" maxlength="16" value="${esc(localStorage.getItem("pd-host") || "房主")}" placeholder="你的昵称">${b("open", "创建房间", "", "main")}${b("observe", "AI 观战")}</div>
-	<div id="bot-options"><label>人机策略　<select id="strategy"><option value="native">无名杀原生 AI</option><option value="configured">自定义 · ${esc(modeLabel(edit.config))}</option></select></label><p class="yes" id="policy"></p></div>
+	<div class="formats" role="radiogroup" aria-label="选择模式">${formats.map(f => (f.id === "identity" ? option(f, "native") + option(f, "configured") : option(f))).join("")}</div>
+	<p id="rules" aria-live="polite"></p><div class="row"><input id="nick" aria-label="你的昵称" maxlength="16" value="${esc(nick)}" placeholder="你的昵称">${b("open", "创建房间", "", "main")}${b("observe", "AI 观战")}</div>
 	<small>使用本机无名杀引擎，遵循 <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener">GPLv3</a>。开局即表示知悉并接受该许可。</small></section>`;
 	const update = () => {
-		const f = formats.find(item => item.id === $('input[name="format"]:checked').value);
-		const military = f.id === "identity";
-		$("#rules").textContent = f.hint + (military ? "" : " 需 " + f.size + " 位真人准备。");
-		$("#bot-options").hidden = !military;
-		$('[data-c="observe"]').hidden = !military;
-		$("#policy").textContent = val("strategy") === "native" ? "原生 AI 只在本机出牌，不调用模型。" : modelLabel();
+		const selected = $('input[name="format"]:checked');
+		const f = formats.find(item => item.id === selected.value);
+		const ai = selected.dataset.ai;
+		showModelSettings(ai === "configured");
+		$('[data-c="observe"]').hidden = !ai;
+		const policy = ai === "native" ? "出牌和响应由本机引擎处理，无需密钥。" : ai === "configured" ? modelLabel() : "需 " + f.size + " 位真人准备。";
+		$("#rules").textContent = f.hint + " " + policy;
 	};
 	$(".tables").onchange = update;
 	update();
@@ -515,8 +526,8 @@ function render() {
 	$("#talk").hidden = watch || !!g?.report;
 	const self = roster[seat - 1];
 	const military = state.format?.id === "identity";
-	const label = state.format?.name || "军争八人";
 	const custom = military && !state.native;
+	const label = military ? state.format.name + " · " + (custom ? strategies.configured : strategies.native) : state.format?.name;
 	document.title = "牌搭子 · " + (open ? label : "好友联机");
 	$("header span").textContent = open ? label + "　/　" + roster.length + " 人" : "无名杀　/　联机";
 	nav.innerHTML = (host && !playing ? b("settings", "模型与偏好") + b("pool", "将池 · " + edit.pool.length) + b("persona", "人格") : "") + (playing && military && !g.report && self ? b("auto", self.auto ? "接管座位" : "托管") : "") + (playing && host ? (military ? b("tune", "牌桌设置") : "") + (watch && !g.report ? b("pause", g.paused ? "继续" : "暂停") + b("step", "单步") + b("view", "观战视角") : "") + b("again", "回房间") : "") + (host && open ? b("close", "关闭房间", "", "danger") : "");
@@ -527,7 +538,8 @@ function render() {
 		return;
 	}
 	if (!playing) {
-		const lobby = `<div class="bar"><h2>${watch ? "演武观战" : esc(label)}</h2><span class="muted">${roster.filter(s => s.connected).length} / ${roster.length} 位真人${military ? " · " + roster.filter(s => s.bot).length + " 位 AI" + (host ? "　" + (custom ? modelLabel() : "无名杀原生 AI") : "") : " · 纯真人"}</span></div>
+		showModelSettings(custom);
+		const lobby = `<div class="bar"><h2>${watch ? "演武观战 · " : ""}${esc(label)}</h2><span class="muted">${roster.filter(s => s.connected).length} / ${roster.length} 位真人${military ? " · " + roster.filter(s => s.bot).length + " 位 AI" + (host && custom ? "　" + esc(modelLabel()) : "") : " · 纯真人"}</span></div>
 		<p class="muted">${esc(state.format.hint)}</p><div class="grid" data-size="${roster.length}">${roster.map((s, i) => `<article class="tile"><div class="row">${portrait(s.avatar, i)}<div><small>${i + 1} 号位 · ${state.format.id === "versus" ? (i === 0 || i === 3 ? "甲队 · " : "乙队 · ") : ""}${s.bot ? "AI" : i === 0 ? "房主" : "好友"}</small><b>${esc(s.name)}</b><small class="${s.ready ? "yes" : ""}">${s.bot ? (custom ? esc(s.persona) : "无名杀 AI") : s.vacant ? "待入座" : s.connected ? (s.ready ? "已准备" : "未准备") : "未连接"}</small></div></div><footer>${host ? (s.bot ? b("edit", "配置", i) + (!watch && i ? b("vacant", "留空", i) : "") : i && (military || !s.vacant) ? b("kick", s.connected || !military ? "移出" : "补 AI", i) : "") : s.bot || s.vacant ? b("swap", "换到这里", i) : ""}</footer></article>`).join("")}</div>
 		${
 			host && !watch
@@ -583,7 +595,7 @@ function modelLabel() {
 	const c = edit.config;
 	if (c.mode === "local") return "本地 AI";
 	if (!state.info.hasKey && !c.url.startsWith("http://")) return c.mode === "pure" ? "纯模型 · 请先配置接口" : "本地 AI";
-	return esc(c.model) + " · " + modeLabel(c) + (c.unlimited ? " · 单局预算不限" : "");
+	return c.model + " · " + modeLabel(c) + (c.unlimited ? " · 单局预算不限" : "");
 }
 function poolOptions() {
 	return Object.fromEntries(edit.pool.map(k => [k, edit.heroes[k]]));
@@ -696,7 +708,9 @@ function showPerson(p = edit.people[0]) {
 }
 function profile(i) {
 	const s = state.roster[i];
-	pop(`<h2>${i + 1} 号位</h2><div class="fields">${field("昵称", "botName", s.name)}${select("人格", "person", Object.fromEntries(edit.people.map(p => [p.name, p.name])), s.persona)}${field("独立模型（留空跟随默认）", "botModel", s.model)}${select("大厅头像", "avatar", edit.heroes, s.avatar)}</div>${b("saveBot", "保存座位", i, "main")}`);
+	const strategy = state.native ? "" : select("人格", "person", Object.fromEntries(edit.people.map(p => [p.name, p.name])), s.persona) + field("独立模型（留空跟随默认）", "botModel", s.model);
+	pop(`<h2>${i + 1} 号位</h2><div class="fields">${field("昵称", "botName", s.name)}${strategy}${select("大厅头像", "avatar", edit.heroes, s.avatar)}</div>${b("saveBot", "保存座位", i, "main")}`);
+	if (state.native) return;
 	$("#person").onchange = () => {
 		$("#botName").value = val("person");
 	};
@@ -783,10 +797,12 @@ function command(type, i) {
 			send("join", { invite, name: guestName });
 			break;
 		case "open":
-		case "observe":
+		case "observe": {
+			const selected = $('input[name="format"]:checked');
 			localStorage.setItem("pd-host", val("nick"));
-			send("open", { format: $('input[name="format"]:checked').value, ai: val("strategy"), watch: type === "observe", name: val("nick") });
+			send("open", { format: selected.value, ai: selected.dataset.ai, watch: type === "observe", name: val("nick") });
 			break;
+		}
 		case "start":
 			send(type, { seat: +val("pinSeat"), role: val("pinRole"), hero: val("pinHero") });
 			break;

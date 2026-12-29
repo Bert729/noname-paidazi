@@ -15,6 +15,6 @@ const template = readFileSync(new URL("tiers.html", import.meta.url), "utf8");
 const html = template.replace("/*PENDING*/[]", () => JSON.stringify(pending)).replace("/*RECORDS*/[]", () => JSON.stringify(records).replaceAll("<", "\\u003c"));
 for (const file of ["docs/tiers.html", "dist/docs/tiers.html"]) {
 	const target = new URL("../../" + file, root);
-	if (existsSync(new URL(".", target))) writeFileSync(target, html);
+	if (existsSync(new URL(".", target)) && (!existsSync(target) || readFileSync(target, "utf8") !== html)) writeFileSync(target, html);
 }
 console.log("已启用", available.length, "禁用", banned.length, "待确认", pending);

@@ -16,6 +16,9 @@ const root = join(import.meta.dirname, "..");
  * 然后依次执行本体构建和包体构建。
  */
 async function main() {
+	// 先同步默认将池，确保本体的禁将数据与随包发布的梯度表来自同一份名单。
+	execFileSync(process.execPath, [join(root, "../../scripts/roster/publish.js")], { stdio: "inherit" });
+
 	/**
 	 * 编译目标
 	 *

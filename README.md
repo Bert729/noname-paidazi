@@ -24,6 +24,8 @@
 
 详见 [牌搭子联机说明](./packages/extension/paidazi/README.md) 和 [将池与梯度表](./docs/tiers.html)。
 
+调整默认将池时，在 `apps/core/noname/init/local-whitelist.json` 修改名单，在同目录的 `poolUpdate.js` 追加本次增删的编号，并在 `scripts/roster/ratings.js` 按军八表现更新评级和点评。开发服务器和构建流程会同步生成禁将清单与梯度表，也可以单独运行 `node scripts/roster/publish.js`。尚无评级的新版本会标为「待评级」。个人禁将和房主自定义将池不会改写这份默认榜单。
+
 ---
 
 <h1 align="center">无名杀（上游项目说明）</h1>

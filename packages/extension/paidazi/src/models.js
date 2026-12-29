@@ -111,6 +111,8 @@ function fastInput(m, v, input) {
 		selected: input.selected,
 		step: input.step,
 		recentClicks: input.recentClicks,
+		cancelledSkills: v.cancelledSkills,
+		cancelledCards: v.cancelledCards,
 		repeated: v.repeated,
 		self: input.self,
 		effect: input.effect,
@@ -318,6 +320,17 @@ export class Models {
 		const start = Date.now();
 		const pure = this.config.mode === "pure";
 		const fast = pure && this.config.fast;
+		// 选田等子询问有独立的事件编号。只在原出牌菜单、手牌和公开局面都未变化时，提示模型刚取消过的技能。
+		const phaseMenu = fast && v.event === "chooseToUse" && v.phase && !v.skill && !v.moves.some(x => x.selected);
+		if (phaseMenu) {
+			const last = m.recent.findLast(e => e.kind !== "chat");
+			const menu = v.moves.map(x => JSON.stringify([x.kind, x.key, x.label])).sort();
+			const snapshot = JSON.stringify([v.round, v.turn, m.turn, last?.seq, v.hand, v.board, menu, v.previewPlan]);
+			if (m.skillMenu?.snapshot !== snapshot) m.skillMenu = { snapshot, cancelled: new Set(), cards: new Set() };
+			if (m.skillMenu.cancelled.size) v = { ...v, cancelledSkills: [...m.skillMenu.cancelled] };
+			if (m.skillMenu.cards.size) v = { ...v, cancelledCards: [...m.skillMenu.cards] };
+			m.skillMenu.pending = null;
+		}
 		if (v.id == null || m.lastId !== v.id || !m.clicks) {
 			m.lastId = v.id;
 			m.clicks = [];
@@ -354,8 +367,9 @@ export class Models {
 		let index;
 		if (v.moves.length > 1 && this.config.mode !== "local" && (pure || consult)) {
 			if (v.phase) m.plannedTurn = m.turn;
-			// 多目标和多张弃牌可以有很多步。仅在同一事件反复退回相同选项时暂停。
-			let looping = pure && visits.length >= 3;
+			// 同一菜单有新的已排除项时，允许决策层从剩余选项中收尾。重复同一轮排除结果仍会触发保护。
+			const exclusions = (v.cancelledCards?.length || 0) + (v.cancelledSkills?.length || 0);
+			let looping = pure && visits.length >= 3 && (!exclusions || visits.some(x => x.exclusions === exclusions));
 			for (;;) {
 				decision = {};
 				if (looping) decision.fallback = "在同一操作中反复回到相同选项";
@@ -384,7 +398,13 @@ export class Models {
 		// 必须惰性求值。模型选中其他牌时，规则偏好的牌和技能仍可在下一步使用。
 		const chosen = index ?? local(m, v);
 		const move = v.moves[chosen];
-		m.clicks.push({ state, action: (move.selected ? "撤销 " : "") + move.label, original: engineIndices?.[chosen] ?? chosen, submitMove: placements.length > 0 && move.kind === "move" });
+		if (phaseMenu && move.kind === "skill") m.skillMenu.pending = move.label;
+		else if (fast && m.skillMenu?.pending && move.kind === "cancel") {
+			m.skillMenu.cancelled.add(m.skillMenu.pending);
+			m.skillMenu.pending = null;
+		}
+		if (fast && v.phase && !v.skill && move.kind === "card" && move.selected && v.moves.filter(x => x.selected).length === 1) m.skillMenu?.cards.add(move.label);
+		m.clicks.push({ state, exclusions: (v.cancelledCards?.length || 0) + (v.cancelledSkills?.length || 0), action: (move.selected ? "撤销 " : "") + move.label, original: engineIndices?.[chosen] ?? chosen, submitMove: placements.length > 0 && move.kind === "move" });
 		if (v.phase && !move.selected) {
 			if (move.kind === "card") m.skipped.add(move.label);
 			if (move.kind === "skill") m.skipped.add(move.key);
@@ -409,6 +429,7 @@ export class Models {
 			entry.kinds = v.moves.map(x => x.kind);
 			entry.selected = v.moves.flatMap((x, i) => (x.selected ? [i] : []));
 			if (engineIndices) entry.engineIndices = engineIndices;
+			if (v.cancelledCards) entry.cancelledCards = v.cancelledCards;
 			if (v.skill) entry.skill = v.skill;
 		}
 		m.trace.push(entry);

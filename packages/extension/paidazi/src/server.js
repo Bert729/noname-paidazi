@@ -47,6 +47,8 @@ function currentPool() {
 	const ids = migratePool([...saved.pool, ...(saved.taoPackSeen ? [] : reference.filter(id => id.startsWith("tao_")))]);
 	return matchesPreviousPool(ids, reference, saved.poolVersion ?? 1) ? reference.slice() : ids;
 }
+const maxDraft = Object.keys(heroes).length;
+const validCount = n => Number.isInteger(n) && n >= 1 && n <= maxDraft;
 const room = {
 	config: settings(saved.config || defaults),
 	key: process.env.DEEPSEEK_API_KEY || "",
@@ -57,6 +59,7 @@ const room = {
 	people: (saved.people || personas).map(({ name, style, risk, talk }) => ({ name, style, risk, talk })),
 	pool: currentPool(),
 	contest: saved.contest === true,
+	draft: { others: validCount(saved.draft?.others) ? saved.draft.others : 5, lord: validCount(saved.draft?.lord) ? saved.draft.lord : null },
 	roster: [],
 	format: formats.identity,
 	ai: "native",
@@ -70,8 +73,8 @@ const room = {
 	status: "",
 	match: null,
 	save() {
-		const { config, memory, totals, presets, people, pool, contest, profiles } = this;
-		writeFileSync(file + ".tmp", JSON.stringify({ config, memory, totals, presets, people, pool, contest, profiles, taoPackSeen: true, poolVersion }), { mode: 0o600 });
+		const { config, memory, totals, presets, people, pool, contest, draft, profiles } = this;
+		writeFileSync(file + ".tmp", JSON.stringify({ config, memory, totals, presets, people, pool, contest, draft, profiles, taoPackSeen: true, poolVersion }), { mode: 0o600 });
 		renameSync(file + ".tmp", file);
 	},
 	update() {
@@ -82,6 +85,9 @@ const room = {
 			if (!ws.host && index < 1) continue;
 			const roster = (this.match?.roster || this.roster).map(({ name, bot, ready, connected, auto, mute, persona, avatar, model, token }) => ({ name, bot, ready, connected, auto, mute, avatar, vacant: !bot && !connected && !token && name === "等待好友", canRecover: ws.host && !!token && !connected && !bot, persona: persona.name, model: ws.host ? model : undefined }));
 			const state = { type: "state", version, format: this.format, ai: this.ai, native: this.native, contest: this.contest, poolSize: this.pool.length, host: ws.host, open: !!this.invite, roster, seat, watch: this.watch, playing: !!this.match, game: this.match?.view(seat, ws.host, ws.view), view: ws.view || 0 };
+			if (this.invite && !this.match && this.format.id === "identity" && !this.contest) {
+				state.draft = { ...this.draft, counts: this.roster.map(s => s.draftCount ?? null) };
+			}
 			if (ws.host) {
 				state.info = { hasKey: !!this.key, browser: !!browserPath, urls: this.invite && this.lan ? [...lan(), "http://127.0.0.1:" + guestPort].map(url => url + "/#" + this.invite) : [], publicURL: this.publicURL ? this.publicURL + "/#" + this.invite : "", network: this.lan, status: this.status };
 				if (ws.revision !== revision) {
@@ -337,6 +343,14 @@ async function handle(ws, d) {
 		else room.people[idx] = value;
 		for (const s of room.roster) if (s.persona.name === name) s.persona = value;
 		revision++;
+		room.save();
+	} else if (d.type === "draft" && !match && room.invite && room.format.id === "identity" && !room.contest) {
+		const { others, lord, counts } = d;
+		if (!validCount(others) || (lord !== null && !validCount(lord)) || !Array.isArray(counts) || counts.length !== room.roster.length || counts.some(n => n !== null && !validCount(n))) throw Error("选将数量必须是 1 至 " + maxDraft + " 的整数");
+		if (!Array.isArray(d.names) || room.roster.some((s, i) => s.name !== d.names[i])) throw Error("座位已变动，请重新设置选将数量");
+		room.draft = { others, lord };
+		// 单人设置随大厅玩家换座，换房时不转给其他玩家。
+		for (const [i, s] of room.roster.entries()) s.draftCount = counts[i];
 		room.save();
 	} else if (d.type === "pool" && !match) {
 		const selected = new Set(Array.isArray(d.ids) ? d.ids : []);

@@ -2,7 +2,7 @@
 export default async function preload({ lib, game, get, ui, _status }) {
 	await (await import("/noname/init/browser.js")).default({ lib, game });
 	const send = window.paidazi,
-		{ table, pool, contest, lock, alternate, lordOnly: only, format, native, bots, humans = [] } = window.matchSetup;
+		{ table, pool, contest, draftCounts = [], lock, alternate, lordOnly: only, format, native, bots, humans = [] } = window.matchSetup;
 	const mode = format.id;
 	const automated = new Set(bots);
 	const position = p => (mode === "versus" ? (p.side ? "red" : "blue") : p.identity);
@@ -390,7 +390,6 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const family = id => Object.keys(alternate).find(k => alternate[k] === id) || id;
 		const unused = [...new Set(pool.map(family))].filter(id => id !== family(lock?.hero));
 		const choices = id => [id, alternate[id]].filter(x => idsOK.has(x));
-		const quota = contest ? { zhu: 6, fan: 7, zhong: 8, nei: 9 } : { zhu: 3, fan: 3, zhong: 4, nei: 6 };
 		const fixed = p => lock?.hero && lock.seat === seat(p);
 		const candidate = id => ({ kind: "hero", key: id, label: title(id), info: lib.character[id].skills.map(skill => skillText(skill)).join(" / "), profile: profile(id) });
 		const ask = async (p, group) => {
@@ -484,15 +483,23 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const lords = shuffled.filter(id => reserved.has(id));
 		const first = contest ? lords.slice(0, 4) : [...new Map(lords.map(id => [lib.character[id].group, id])).values()];
 		const mustPickLordOnly = shuffled.filter(id => !only.includes(id)).length <= (lock?.hero && lock.seat !== 1 ? 6 : 7);
-		const count = contest ? quota.zhu + 4 - first.length : quota.zhu;
-		const lordGroup = mustPickLordOnly ? shuffled.filter(id => only.includes(id)) : first.concat(shuffled.filter(id => !reserved.has(id)).slice(0, count));
+		const ordinary = shuffled.filter(id => !reserved.has(id));
+		let lordGroup;
+		if (mustPickLordOnly) lordGroup = shuffled.filter(id => only.includes(id));
+		else if (!contest && draftCounts[0] != null) {
+			// 自定数量是总数，优先各势力常备主，普通将不够时用其余常备主补足。
+			const remainingLords = lords.filter(id => !first.includes(id));
+			lordGroup = first.concat(ordinary, remainingLords).slice(0, draftCounts[0]);
+		} else lordGroup = first.concat(ordinary.slice(0, contest ? 10 - first.length : 3));
 		revealPick(await ask(game.zhu, lordGroup));
 		const others = seats.slice(1);
+		const contestCounts = { fan: 7, zhong: 8, nei: 9 };
+		const quotas = others.map((p, i) => (contest ? contestCounts[p.identity] : (draftCounts[i + 1] ?? 5)));
 		const hands = others.map(() => []);
 		const poolLeft = unused.filter(id => !only.includes(id)).randomSort();
-		for (let round = 0; round < Math.max(...Object.values(quota)) && poolLeft.length; round++) {
+		for (let round = 0; round < Math.max(...quotas) && poolLeft.length; round++) {
 			for (const [i, p] of others.entries()) {
-				if (poolLeft.length && !fixed(p) && round < quota[p.identity]) hands[i].push(poolLeft.pop());
+				if (poolLeft.length && !fixed(p) && round < quotas[i]) hands[i].push(poolLeft.pop());
 			}
 		}
 		const picked = await Promise.all(others.map((p, i) => ask(p, hands[i])));

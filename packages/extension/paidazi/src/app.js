@@ -559,6 +559,7 @@ function render() {
 						.join("")}<small>${esc(info.status)}</small></section>`
 				: ""
 		}
+		${state.draft ? draftSummary() : ""}
 		${host && watch && state.format.id === "identity" ? `<div class="panel row">指定大厅座位 <select id="pinSeat">${roster.map((s, i) => `<option value="${i + 1}">${i + 1} 号 · ${esc(s.name)}</option>`).join("")}</select><select id="pinRole">${options({ "": "随机身份", ...roles })}</select><select id="pinHero">${options({ "": "随机武将", ...poolOptions() })}</select></div>` : ""}
 		<div class="bar panel"><span>${host ? (hasAI ? "空位可补 AI。所有真人准备后开局。" : "真人准备 " + roster.filter(s => s.connected && s.ready).length + " / " + roster.length + "，满员后即可开局。") : "你在 " + seat + " 号位，准备后等待房主开局。"}</span>${host ? b("start", watch ? "开始观战" : "开始游戏", "", "main") : b("ready", self.ready ? "取消准备" : "准备", "", "main")}</div>`;
 		if (main.innerHTML !== lobby) main.innerHTML = lobby;
@@ -727,6 +728,33 @@ function profile(i) {
 	if (state.native) return;
 	$("#person").onchange = () => {
 		$("#botName").value = val("person");
+	};
+}
+function draftSummary() {
+	const { others, lord, counts } = state.draft;
+	const individual = counts.flatMap((n, i) => (n == null ? [] : [esc(state.roster[i].name) + " " + n + " 选 1"]));
+	return `<div class="panel bar"><div><b>非主公 ${others} 选 1</b>　主公${lord == null ? "按原规则" : " " + lord + " 选 1"}${individual.length ? "<br><small>单独设置　" + individual.join("、") + "</small>" : ""}</div>${state.host ? b("draft", "选将数量") : ""}</div>`;
+}
+function draftSettings() {
+	const { roster, draft, poolSize } = state;
+	const limit = `min="1" max="${Object.keys(edit.heroes).length}" step="1" inputmode="numeric"`;
+	pop(`<form id="draftForm"><h2>选将数量</h2>
+		<div class="fields">${field("非主公默认数量", "draftOthers", draft.others, "number", limit + " required")}${field("主公总数", "draftLord", draft.lord, "number", limit + ' placeholder="各势力常备主 + 3 名普通将"')}</div>
+		<h3>按玩家单独设置</h3>
+		<small>留空跟随上方规则。填入后即使当主公也用这个数量。单人设置随玩家换座，仅在本房间有效。</small>
+		<div class="fields">${roster.map((s, i) => field(i + 1 + " 号 · " + esc(s.name), "draftSeat" + i, draft.counts[i], "number", limit + ' placeholder="跟随默认"')).join("")}</div>
+		<p class="muted">当前将池 ${poolSize} 将。将池不足时，非主公轮流分配，实际数量可能减少。${state.watch ? "指定武将的玩家直接使用指定武将。" : ""}</p>
+		<div class="bar"><button type="button" id="resetDraft">恢复默认</button><button type="submit" class="main">应用选将数量</button></div></form>`);
+	$("#resetDraft").onclick = () => {
+		$("#draftOthers").value = 5;
+		$("#draftLord").value = "";
+		roster.forEach((_, i) => ($("#draftSeat" + i).value = ""));
+	};
+	$("#draftForm").onsubmit = e => {
+		e.preventDefault();
+		const count = id => (val(id) === "" ? null : Number(val(id)));
+		send("draft", { others: count("draftOthers"), lord: count("draftLord"), counts: roster.map((_, i) => count("draftSeat" + i)), names: roster.map(s => s.name) });
+		modal.close();
 	};
 }
 function pool() {
@@ -922,6 +950,9 @@ function command(type, i) {
 		}
 		case "pool":
 			pool();
+			break;
+		case "draft":
+			if (d.host && d.draft && !d.playing) draftSettings();
 			break;
 		case "persona":
 			showPerson();

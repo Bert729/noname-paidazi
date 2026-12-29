@@ -17,6 +17,10 @@ export class Match {
 		this.drafting = true;
 		const humans = this.roster.flatMap((s, i) => (s.bot ? [] : [i + 1]));
 		this.options = { ...options, humans, speed: room.config.nativeSpeed, bots: this.botSeats(), lock: pinned && { ...pinned, seat: this.seat(pinned.seat - 1) } };
+		if (this.format.id === "identity" && !options.contest) {
+			// 随机轮转后才知道谁是主公。按玩家带入单人设置，避免套到原座号上。
+			this.options.draftCounts = this.roster.map((s, i) => s.draftCount ?? (i === 0 ? room.draft.lord : room.draft.others));
+		}
 		this.tickets = new Map();
 		this.blocked = new Map();
 		this.automatic = [];

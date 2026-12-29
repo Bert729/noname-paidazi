@@ -85,6 +85,10 @@ const room = {
 			if (!ws.host && index < 1) continue;
 			const roster = (this.match?.roster || this.roster).map(({ name, bot, ready, connected, auto, mute, persona, avatar, model, token }) => ({ name, bot, ready, connected, auto, mute, avatar, vacant: !bot && !connected && !token && name === "等待好友", canRecover: ws.host && !!token && !connected && !bot, persona: persona.name, model: ws.host ? model : undefined }));
 			const state = { type: "state", version, format: this.format, ai: this.ai, native: this.native, contest: this.contest, poolSize: this.pool.length, host: ws.host, open: !!this.invite, roster, seat, watch: this.watch, playing: !!this.match, game: this.match?.view(seat, ws.host, ws.view), view: ws.view || 0 };
+			if (seat && this.roster[index] && !this.native && this.config.mode !== "local") {
+				state.modelAuto = /qwen|千问/i.test(this.roster[index].model || this.config.model) ? "千问托管" : "模型托管";
+				if (roster[seat - 1].auto === "model") roster[seat - 1].autoLabel = state.modelAuto;
+			}
 			if (this.invite && !this.match && this.format.id === "identity" && !this.contest) {
 				state.draft = { ...this.draft, counts: this.roster.map(s => s.draftCount ?? null) };
 			}
@@ -280,7 +284,7 @@ async function handle(ws, d) {
 	if (ws.host && room.ai && d.type === "standin") {
 		const s = room.roster[d.index];
 		if (!Number.isInteger(d.index) || d.index <= 0 || !s?.token || s.connected || s.bot || !match?.drafting || !match.tickets.has(match.seat(d.index))) throw Error("好友已重连或已完成选将");
-		s.auto = true;
+		s.auto = "native";
 		match.takeover(match.seat(d.index));
 		room.update();
 		return;
@@ -304,10 +308,10 @@ async function handle(ws, d) {
 		}
 		return;
 	}
-	if (d.type === "auto" && match && seat && room.ai) {
-		seat.auto = !seat.auto;
-		if (seat.auto) match.takeover(n);
-		else match.syncControls();
+	if ((d.type === "auto" || d.type === "modelAuto") && match && !match.report && seat && !seat.bot && room.ai) {
+		if (d.type === "modelAuto" && (room.native || room.config.mode === "local")) return;
+		seat.auto = seat.auto ? false : d.type === "modelAuto" ? "model" : "native";
+		match.takeover(n);
 	} else if (d.type === "ready" && !match && seat) seat.ready = !seat.ready;
 	else if (d.type === "swap" && !match && i > 0 && Number.isInteger(d.index) && d.index > 0 && (room.roster[d.index]?.bot || (room.roster[d.index] && !room.roster[d.index].token))) {
 		[room.roster[i], room.roster[d.index]] = [room.roster[d.index], seat];

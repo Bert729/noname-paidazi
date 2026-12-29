@@ -166,6 +166,7 @@ export class Models {
 	async request(m, v, kind = "move", decision = {}, conversation) {
 		const chat = kind !== "move",
 			routing = kind === "speaker";
+		const seatControl = chat ? null : m.control;
 		const c = this.config,
 			u = this.usage;
 		if (c.mode === "local" || this.abort.signal.aborted) return;
@@ -175,8 +176,8 @@ export class Models {
 		}
 		// 非主公同时选将时按并发限制排队。等待期间不占接口超时额度。
 		if (!chat && c.mode === "pure") {
-			while (this.jobs >= c.concurrency && !this.abort.signal.aborted) await wait(40);
-			if (this.abort.signal.aborted) return;
+			while (this.jobs >= c.concurrency && !this.abort.signal.aborted && !seatControl?.signal.aborted) await wait(40);
+			if (this.abort.signal.aborted || seatControl?.signal.aborted) return;
 		}
 		// 只有一个后台对话任务。并发满时优先让出位置给真实操作。
 		if (this.jobs >= c.concurrency && !chat && this.talking && !this.talking.signal.aborted) this.talking.abort();
@@ -237,7 +238,7 @@ export class Models {
 		u.calls++;
 		const meter = routing ? null : u.seats[m.seat - 1];
 		if (meter) meter.calls++;
-		const controller = chat ? new AbortController() : null;
+		const controller = chat ? new AbortController() : seatControl;
 		if (chat) {
 			u.chatCalls++;
 			this.talking = controller;
@@ -359,6 +360,7 @@ export class Models {
 				decision = {};
 				if (looping) decision.fallback = "在同一操作中反复回到相同选项";
 				else index = await this.request(m, v, "move", decision, fast && m.tries > 1 ? undefined : speech?.context);
+				if (m.control?.signal.aborted) return null;
 				if (this.abort.signal.aborted) return 0;
 				if (!pure || index != null) break;
 				const reason = decision.fallback || "模型未返回合法操作";
@@ -366,6 +368,7 @@ export class Models {
 				if (fast && issues.length === 1 && this.config.url.startsWith("http://") && /^(模型|网络请求失败)/.test(reason)) continue;
 				if (!onBlocked) throw Error(reason);
 				const command = await onBlocked(reason);
+				if (command === "handback") return null;
 				if (this.abort.signal.aborted) return 0;
 				if (command === "localOnce") {
 					decision.fallback = reason + "，房主指定本步使用本地规则";

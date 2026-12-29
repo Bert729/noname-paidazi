@@ -324,7 +324,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			if (!list.length) throw Error(event.name + " 未产生合法的联机选项");
 			const index = await send({ type: "ask", ...state(), seat: seat(p), online: event.name, ...offerFor(event, list) });
 			if (done || direct !== event || get.event() !== event || !_status.paused) return;
-			if (index === -1 && native) {
+			if (index === -1) {
 				if (event.skill && !event.norestore) ui.click.cancel();
 				game.uncheck();
 				lib.message.server.result.call(client, "ai");
@@ -662,7 +662,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			if (!steps.has(e)) steps.set(e, ++stamp);
 			const index = await requestChoice(p, offerFor(e, list));
 			if (done || e !== _status.event || !_status.paused) return;
-			if (index === -1 && native) {
+			if (index === -1) {
 				if (!_status.auto) ui.click.auto("forced");
 				return;
 			}
@@ -678,6 +678,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	window.paidaziControls = args => {
 		automated.clear();
 		for (const n of args.bots) automated.add(n);
+		if (!native) return;
 		pace = args.speed || 1;
 		paused = args.paused;
 		stepOnce = args.step;
@@ -710,12 +711,17 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				await draft();
 			});
 		// 自定义决策保留公开立场提示，原生托管使用模式自带的态度与选牌逻辑。
-		if (!native && mode === "identity")
-			get.rawAttitude = get.realAttitude = (from, to) => {
-				if (from === to) return 5;
-				if (to !== game.zhu || from !== game.me) return 0;
-				return from.identity === "fan" ? -5 : 5;
-			};
+		if (!native && mode === "identity") {
+			for (const key of ["rawAttitude", "realAttitude"]) {
+				const original = get[key].bind(get);
+				get[key] = (from, to, ...args) => {
+					if (automated.has(seat(from))) return original(from, to, ...args);
+					if (from === to) return 5;
+					if (to !== game.zhu || from !== game.me) return 0;
+					return from.identity === "fan" ? -5 : 5;
+				};
+			}
+		}
 		for (const key of ["wuguContentBefore", "wuguContentAfter"]) game.globalEventHandlers.pushHandler(key, harvestStep);
 		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "changeHp", "die", "dying", "useSkill", "logSkillBegin", "gainPlayerCard", "judge", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
 		for (const key of ["chooseToCompare", "chooseToCompareMultiple", "chooseToCompareMeanwhile"]) game.globalEventHandlers.pushHandler(key, compareStep);
@@ -739,7 +745,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 						if (e.player === game.me && !_status.auto) ui.click.auto("forced");
 						return;
 					}
-					if (native && _status.auto) ui.click.auto("forced");
+					if (_status.auto) ui.click.auto("forced");
 					const useOnline = selectionEvents.has(key) || ((key === "chooseBool" || key === "chooseControl") && !e.dialog && !e.createDialog && !e.sortcard && !e.arrangeSkill && !e.frequentSkill && !e.hsskill);
 					if (sessions.has(e.player) && !direct && useOnline && !e.custom?.replace?.confirm) {
 						if (e.step !== 0) return;

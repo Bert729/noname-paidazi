@@ -50,12 +50,13 @@ export class Match {
 		return this.room.roster.slice(this.offset).concat(this.room.roster.slice(0, this.offset));
 	}
 	botSeats() {
-		if (!this.native || !this.room.ai) return [];
+		if (!this.room.ai) return [];
+		if (!this.native) return this.roster.flatMap((s, i) => (s.auto === "native" ? [i + 1] : []));
 		return this.roster.flatMap((s, i) => (s.bot || s.auto || (!s.connected && !this.drafting) ? [i + 1] : []));
 	}
 	/** 更新引擎中由本体接管的座位，保留真人正在进行的操作。 */
 	syncControls(step = false) {
-		if (!this.native || this.closed || this.report || !this.engine) return;
+		if (this.closed || this.report || !this.engine) return;
 		this.engine.page.evaluate(args => window.paidaziControls?.(args), { bots: this.botSeats(), paused: this.paused, step, speed: this.room.config.nativeSpeed }).catch(e => this.fail(e.message));
 	}
 	async start() {
@@ -250,7 +251,7 @@ export class Match {
 	 * 保留当前选择，直到房主处理或牌局关闭。同时选将时按请求分别恢复。
 	 * @param {number} seat 等待决策的座位
 	 * @param {string} reason 不含该座位私有选项的错误说明
-	 * @returns {Promise<"retryModel" | "localOnce" | "stop">} 单步处理方式
+	 * @returns {Promise<"retryModel" | "localOnce" | "handback" | "stop">} 单步处理方式
 	 */
 	waitForModel(seat, reason) {
 		const id = ++this.next;
@@ -298,22 +299,27 @@ export class Match {
 		await this.gate();
 		if (this.closed) return 0;
 		let index;
-		if (!s.bot && !s.auto && (this.drafting || ((s.connected || !this.room.ai) && d.moves.length > 1))) {
-			index = await new Promise(resolve => {
+		const manual = () => !s.bot && !s.auto && (this.drafting || ((s.connected || !this.room.ai) && d.moves.length > 1));
+		const ask = () =>
+			new Promise(resolve => {
 				this.tickets.set(n, { seat: n, id: ++this.next, length: d.moves.length, resolve, offer: { event: v.event, preview: d.preview, moves: v.moves, prompt: v.prompt, skill: v.skill, online: d.online, single: d.single } });
 				this.room.update();
 			});
-		}
-		if (index == null && this.native) {
-			// 引擎对仍处于选择中的座位切换托管。单选和断线代选武将无需启动模型。
-			if (d.event === "bid") {
-				// 欢乐斗地主本体的叫地主策略为等概率叫或不叫，第三家由发将流程直接确定。
-				this.room.update();
-				await wait(900 / this.room.config.nativeSpeed);
-				index = Math.random() < 0.5 ? 0 : 1;
-			} else index = d.moves.length === 1 || this.drafting ? 0 : -1;
-		}
-		if (index == null && !this.closed) {
+		// 一次询问可以多次换手。只有取得有效选择或明确交给引擎时，才结束本次等待。
+		while (index == null && !this.closed) {
+			if (manual()) {
+				index = await ask();
+				continue;
+			}
+			if (this.native || s.auto === "native") {
+				if (d.event === "bid") {
+					// 欢乐斗地主本体的叫地主策略为等概率叫或不叫，第三家由发将流程直接确定。
+					this.room.update();
+					await wait(900 / this.room.config.nativeSpeed);
+					index = Math.random() < 0.5 ? 0 : 1;
+				} else index = d.moves.length === 1 || this.drafting ? 0 : -1;
+				break;
+			}
 			this.room.update();
 			const start = Date.now();
 			const speech = this.canTalk(n) ? { context: this.conversation() } : null;
@@ -330,7 +336,16 @@ export class Match {
 					if (submit >= 0) Object.assign(step, { index, options: d.moves.map(x => x.label), selected: d.moves.flatMap((x, i) => (x.selected ? [i] : [])) });
 					this.automatic.push(step);
 				}
-			} else index = await this.models.decide(m, v, speech, reason => this.waitForModel(n, reason));
+			} else {
+				// 切回手动时保留本次询问，不能把仍在推理或等待重试的旧点击送进引擎。
+				if (!s.bot) m.control = new AbortController();
+				try {
+					index = await this.models.decide(m, v, speech, reason => this.waitForModel(n, reason));
+				} finally {
+					delete m.control;
+				}
+				if (index == null) continue;
+			}
 			if (speech?.text != null && !this.closed && !this.report) {
 				const entry = m.trace.at(-1);
 				const log = { round: v.round, at: Date.now(), source: "操作决策", speaker: n, model: entry.model, action: entry.action };
@@ -350,6 +365,10 @@ export class Match {
 	}
 	takeover(n) {
 		this.syncControls();
+		if (this.minds[n - 1]?.control && this.roster[n - 1].auto !== "model") {
+			this.minds[n - 1].control.abort();
+			for (const pending of this.blocked.values()) if (pending.seat === n) pending.finish("handback");
+		}
 		const old = this.tickets.get(n);
 		if (old) {
 			this.tickets.delete(n);

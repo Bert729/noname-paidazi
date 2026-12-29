@@ -540,7 +540,8 @@ function render() {
 	const label = hasAI ? state.format.name + " · " + strategies[state.ai] : state.format?.name;
 	document.title = "牌搭子 · " + (open ? label : "好友联机");
 	$("header span").textContent = open ? label + "　/　" + roster.length + " 人" : "无名杀　/　联机";
-	nav.innerHTML = (host && !playing ? b("settings", "模型与偏好") + b("pool", "将池 · " + edit.pool.length) + b("persona", "人格") : "") + (playing && hasAI && !g.report && self ? b("auto", self.auto ? "接管座位" : "托管") : "") + (playing && host ? (hasAI ? b("tune", "牌桌设置") : "") + (watch && !g.report ? b("pause", g.paused ? "继续" : "暂停") + b("step", "单步") + b("view", "观战视角") : "") + b("again", "回房间") : "") + (host && open ? b("close", "关闭房间", "", "danger") : "");
+	const controls = self?.auto ? b("auto", "接管座位") : b("auto", "普通托管") + (state.modelAuto ? b("modelAuto", state.modelAuto) : "");
+	nav.innerHTML = (host && !playing ? b("settings", "模型与偏好") + b("pool", "将池 · " + edit.pool.length) + b("persona", "人格") : "") + (playing && hasAI && !g.report && self ? controls : "") + (playing && host ? (hasAI ? b("tune", "牌桌设置") : "") + (watch && !g.report ? b("pause", g.paused ? "继续" : "暂停") + b("step", "单步") + b("view", "观战视角") : "") + b("again", "回房间") : "") + (host && open ? b("close", "关闭房间", "", "danger") : "");
 	if (host && playing && info.publicURL) nav.insertAdjacentHTML("afterbegin", b("publicLink", "复制公网链接"));
 	if (host && roster.some(s => s.canRecover) && (playing || info.network)) nav.insertAdjacentHTML("afterbegin", b("seats", "掉线座位"));
 	if (!open) {

@@ -42,7 +42,7 @@ function displayPlayer(data) {
 	p.playerid = "seat" + data.n;
 	lib.playerOL[p.playerid] = p;
 	p.nickname = s.name;
-	p.node.nameol.textContent = data.n + " · " + s.name + (s.auto ? "（托管）" : "");
+	p.node.nameol.textContent = data.n + " · " + s.name + (s.auto === "native" ? "（普通托管）" : s.auto ? "（" + (s.autoLabel || "模型托管") + "）" : "");
 	p.node.nameol.title = p.node.nameol.textContent;
 	p.node.nameol.classList.add("pd-name");
 	if (data.hero) {
@@ -390,7 +390,7 @@ function system() {
 	ui.system1.replaceChildren();
 	ui.system2.replaceChildren();
 	for (const [cmd, label] of state.buttons) {
-		const node = ui.create.system(label, () => notify("command", { cmd }), !["auto", "pause", "step", "view", "voice"].includes(cmd));
+		const node = ui.create.system(label, () => notify("command", { cmd }), !["auto", "modelAuto", "pause", "step", "view", "voice"].includes(cmd));
 		node.dataset.pdCommand = cmd;
 	}
 	ui.create.system("牌堆", () => notify("pile"), true).dataset.pdCommand = "pile";

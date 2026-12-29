@@ -530,7 +530,12 @@ function showPlay(e) {
 	if (!node) return;
 	node.dataset.playId = String(e.playId);
 	node.fixed = true;
-	tableCards.set(e.playId, { node, at: performance.now() });
+	const shown = e.kind === "showCards";
+	if (shown) {
+		node.classList.add("pd-shown");
+		ui.create.div(".pd-show-label", node).textContent = e.from + "号展示";
+	}
+	tableCards.set(e.playId, { node, shown, at: performance.now() });
 }
 // 响应窗口可能远长于动画，重连的客户端也要能看到当前正在结算的牌。
 function settleCards(g) {
@@ -542,7 +547,8 @@ function settleCards(g) {
 	for (const [id, item] of tableCards) {
 		if (pending.has(id)) continue;
 		tableCards.delete(id);
-		setTimeout(() => item.node.delete(), Math.max(700, 1850 - (performance.now() - item.at)));
+		if (item.shown) item.node.delete();
+		else setTimeout(() => item.node.delete(), Math.max(700, 1850 - (performance.now() - item.at)));
 	}
 }
 function events(g) {
@@ -591,7 +597,7 @@ function events(g) {
 		} else if (e.kind === "give" && e.to && e.amount > 0) p.$give(e.amount, player(e.to), false, false, false);
 		else if (e.kind !== "harvest" && e.faces?.length) {
 			const cards = e.faces.filter(c => lib.card[c.name]).map(c => makeCard(c));
-			if (!duel && cards.length) p.$throw(cards, 1700, false, false, false);
+			if (!e.held && !duel && cards.length) p.$throw(cards, 1700, false, false, false);
 			if (e.kind === "judge") p.popup(e.success == null ? "判定" : e.success ? "判定成功" : "判定失败");
 			else if (e.kind === "showCards") p.popup("展示");
 		} else if (e.kind === "dying") p.popup("濒死");

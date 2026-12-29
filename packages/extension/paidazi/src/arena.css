@@ -314,6 +314,25 @@ body {
 	box-shadow: 0 0 8px 3px #f9d390;
 }
 
+#arena .card.pd-shown {
+	outline: 2px solid #ffce69;
+	box-shadow: 0 0 12px #f5ac3a;
+}
+#arena .card .pd-show-label {
+	position: absolute;
+	bottom: 2px;
+	left: 50%;
+	transform: translateX(-50%);
+	padding: 1px 7px;
+	border-radius: 5px;
+	background: #40210bec;
+	color: #ffe3a4;
+	white-space: nowrap;
+	font:
+		bold 14px/1.4 "Microsoft YaHei",
+		sans-serif;
+	pointer-events: none;
+}
 #arena .pd-skill {
 	position: absolute;
 	left: 50%;

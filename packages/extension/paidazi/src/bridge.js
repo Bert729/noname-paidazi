@@ -73,11 +73,17 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	let phase = "";
 	// 按结算栈追踪同名牌。子事件（如响应、濒死或五谷选牌）仍在进行时保留父牌。
 	const plays = new WeakMap();
+	// 本体用 closeDialog=false 将亮牌交给父事件关闭，例如火攻要等弃牌和伤害都结算完。
+	const shownDialogs = new Map();
 	let playId = 0;
 	function resolving() {
 		const list = [];
 		for (let e = _status.event; e; e = e.getParent(1, true)) {
 			if (plays.has(e)) list.unshift(plays.get(e));
+		}
+		for (const [dialog, cards] of shownDialogs) {
+			if (ui.dialogs.includes(dialog)) list.push(...cards);
+			else shownDialogs.delete(dialog);
 		}
 		return list;
 	}
@@ -229,8 +235,24 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			pending.at(-1).faces = [card(e.result.card)];
 			pending.at(-1).success = e.result.bool;
 		} else if ((kind === "showCards" || kind === "discard") && e.cards?.length && !e.blank && e.visible !== false) {
-			log(kind, e.player, null, e.cards.map(tr).join("、"));
-			pending.at(-1).faces = e.cards.map(card);
+			const visible = e.cards.filter(c => !e.hiddencards?.includes(c) && !e.hiddenCards?.includes(c));
+			if (!visible.length) return;
+			log(kind, e.player, null, visible.map(tr).join("、"));
+			const entry = pending.at(-1);
+			entry.faces = visible.map(card);
+			if (kind === "showCards" && e.closeDialog === false && e.dialog && ui.dialogs.includes(e.dialog)) {
+				entry.held = true;
+				shownDialogs.set(
+					e.dialog,
+					entry.faces.map(played => ({ playId: ++playId, kind, from: entry.from, played }))
+				);
+				// 火攻由出牌者决定是否继续。原生人机立即放弃时也要留出看牌时间。
+				const actor = e.getParent()?.player;
+				if (native && automated.has(seat(actor))) paceAction("showCards", actor);
+				else if (!busy) send({ type: "sync", ...state() });
+				return;
+			}
+			if (kind === "showCards") return;
 		} else if (kind === "phase") log(kind, e.player);
 		else return;
 		if (native && automated.has(seat(e.player))) paceAction(kind, e.player);
@@ -399,7 +421,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			const options = fixed(p) ? [lock.hero] : group.flatMap(choices);
 			if (!options.length) throw Error("当前将池中可选武将不足");
 			if (automated.has(seat(p))) {
-				await waitForAI(800);
+				await waitForDisplay(800);
 				const id = fixed(p) ? lock.hero : options.randomGet();
 				return { p, id, faction: lib.character[id].group === "shen" ? ["wei", "shu", "wu", "qun"].randomGet() : null };
 			}
@@ -689,8 +711,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		else game.resume2();
 	};
 	// 只对已经公开的操作计时，避免无牌可响应时也让每个座位等一遍。
-	const actionDelay = { phase: 500, useCard: 1050, respond: 750, useSkill: 850, logSkillBegin: 850, discard: 600 };
-	const waitForAI = ms => new Promise(resolve => setTimeout(resolve, ms / pace));
+	const actionDelay = { phase: 500, useCard: 1050, respond: 750, useSkill: 850, logSkillBegin: 850, discard: 600, showCards: 1100 };
+	const waitForDisplay = ms => new Promise(resolve => setTimeout(resolve, ms / (native ? pace : 1)));
 	/**
 	 * 先同步可见动作，再由引擎在下一次事件调度前等候。观战暂停和单步使用独立的暂停锁。
 	 * @param {string} kind 引擎事件名
@@ -703,7 +725,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			stepOnce = false;
 			game.pause2();
 		} else if (!paused) {
-			_status.pauseManager.setDelay(waitForAI(actionDelay[kind]));
+			_status.pauseManager.setDelay(waitForDisplay(actionDelay[kind]));
 		}
 	}
 	lib.arenaReady.push(() => {
@@ -766,7 +788,9 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		});
 		setInterval(() => tick().catch(reportError), 20);
 		setInterval(() => {
-			if (!done && !busy && pending.length && seats.length === format.size) send({ type: "sync", ...state() });
+			if (done || busy || seats.length !== format.size) return;
+			// 放弃火攻时可能没有新的出牌或伤害日志，仍需通知所有座位撤下亮牌。
+			if (pending.length || [...shownDialogs.keys()].some(dialog => !ui.dialogs.includes(dialog))) send({ type: "sync", ...state() });
 		}, 300);
 	});
 }

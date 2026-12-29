@@ -46,7 +46,7 @@ export class Match {
 		return this.room.roster.slice(this.offset).concat(this.room.roster.slice(0, this.offset));
 	}
 	botSeats() {
-		if (!this.native || this.format.id !== "identity") return [];
+		if (!this.native || !this.room.ai) return [];
 		return this.roster.flatMap((s, i) => (s.bot || s.auto || (!s.connected && !this.drafting) ? [i + 1] : []));
 	}
 	/** 更新引擎中由本体接管的座位，保留真人正在进行的操作。 */
@@ -294,7 +294,7 @@ export class Match {
 		await this.gate();
 		if (this.closed) return 0;
 		let index;
-		if (!s.bot && !s.auto && (this.drafting || ((s.connected || this.format.id !== "identity") && d.moves.length > 1))) {
+		if (!s.bot && !s.auto && (this.drafting || ((s.connected || !this.room.ai) && d.moves.length > 1))) {
 			index = await new Promise(resolve => {
 				this.tickets.set(n, { seat: n, id: ++this.next, length: d.moves.length, resolve, offer: { event: v.event, preview: d.preview, moves: v.moves, prompt: v.prompt, skill: v.skill, online: d.online, single: d.single } });
 				this.room.update();
@@ -302,7 +302,11 @@ export class Match {
 		}
 		if (index == null && this.native) {
 			// 引擎对仍处于选择中的座位切换托管。单选和断线代选武将无需启动模型。
-			index = d.moves.length === 1 || this.drafting ? 0 : -1;
+			if (d.event === "bid") {
+				// 欢乐斗地主本体的叫地主策略为等概率叫或不叫，第三家由发将流程直接确定。
+				this.room.update();
+				index = Math.random() < 0.5 ? 0 : 1;
+			} else index = d.moves.length === 1 || this.drafting ? 0 : -1;
 		}
 		if (index == null && !this.closed) {
 			this.room.update();

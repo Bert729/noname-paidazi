@@ -53,7 +53,10 @@ const room = {
 	contest: saved.contest === true,
 	roster: [],
 	format: formats.identity,
-	native: true,
+	ai: "native",
+	get native() {
+		return this.ai !== "configured";
+	},
 	watch: false,
 	invite: "",
 	lan: false,
@@ -72,7 +75,7 @@ const room = {
 			const seat = this.match ? this.match.seat(index) : index + 1;
 			if (!ws.host && index < 1) continue;
 			const roster = (this.match?.roster || this.roster).map(({ name, bot, ready, connected, auto, mute, persona, avatar, model, token }) => ({ name, bot, ready, connected, auto, mute, avatar, vacant: !bot && !connected && !token && name === "等待好友", canRecover: ws.host && !!token && !connected && !bot, persona: persona.name, model: ws.host ? model : undefined }));
-			const state = { type: "state", version, format: this.format, native: this.native, contest: this.contest, poolSize: this.pool.length, host: ws.host, open: !!this.invite, roster, seat, watch: this.watch, playing: !!this.match, game: this.match?.view(seat, ws.host, ws.view), view: ws.view || 0 };
+			const state = { type: "state", version, format: this.format, ai: this.ai, native: this.native, contest: this.contest, poolSize: this.pool.length, host: ws.host, open: !!this.invite, roster, seat, watch: this.watch, playing: !!this.match, game: this.match?.view(seat, ws.host, ws.view), view: ws.view || 0 };
 			if (ws.host) {
 				state.info = { hasKey: !!this.key, browser: !!browserPath, urls: this.invite && this.lan ? [...lan(), "http://127.0.0.1:" + guestPort].map(url => url + "/#" + this.invite) : [], publicURL: this.publicURL ? this.publicURL + "/#" + this.invite : "", network: this.lan, status: this.status };
 				if (ws.revision !== revision) {
@@ -118,15 +121,15 @@ function vacant(i) {
 	return { ...bot(i), name: "等待好友", avatar: "", bot: false, ready: false };
 }
 function emptySlot(i) {
-	return room.format.id === "identity" ? bot(i) : vacant(i);
+	return room.ai ? bot(i) : vacant(i);
 }
 function open(data) {
 	const format = Object.hasOwn(formats, data.format) ? formats[data.format] : formats.identity;
 	room.format = format;
-	room.native = format.id !== "identity" || data.ai !== "configured";
+	room.ai = format.aiOptions.includes(data.ai) ? data.ai : format.aiOptions[0];
 	close();
 	room.invite = id();
-	room.watch = format.id === "identity" && !!data.watch;
+	room.watch = !!room.ai && !!data.watch;
 	room.roster = Array.from({ length: format.size }, (_, i) => (i ? emptySlot(i) : bot(i)));
 	if (!room.watch) Object.assign(room.roster[0], { name: str(data.name) || "房主", bot: false, connected: true, ready: true });
 }
@@ -221,12 +224,11 @@ function configure(d) {
 }
 function start(d) {
 	if (!room.invite || room.match || room.roster.some(s => !s.bot && (!s.connected || !s.ready))) throw Error("请等待所有真人入座并准备");
-	if (room.format.id !== "identity" && room.roster.some(s => s.bot || !s.connected || !s.ready)) throw Error("请等全部真人入座并准备");
 	if (!room.native && room.config.mode === "pure" && !room.key && !room.config.url.startsWith("http://")) throw Error("纯模型模式需要先配置模型密钥或本机接口");
 	if (!browserPath) throw Error("未找到 Chrome 或 Edge，可设置 PAIDAZI_BROWSER");
 	const ordinary = checkPool(room.pool, room.format, room.contest);
 	let lock;
-	if (room.watch) {
+	if (room.watch && room.format.id === "identity") {
 		lock = { seat: Math.max(1, Math.min(8, Math.trunc(+d.seat) || 1)), hero: room.pool.includes(d.hero) ? d.hero : "", role: roles.includes(d.role) ? d.role : "" };
 		if (room.contest && lordOnly.includes(lock.hero)) lock.role = "zhu";
 		if (room.contest && lock.hero && !lordOnly.includes(lock.hero) && ordinary === 7) {
@@ -263,7 +265,7 @@ async function handle(ws, d) {
 		send(ws, { type: "seatCode", index: match ? match.seat(d.index) - 1 : d.index, code: s.recovery.code });
 		return;
 	}
-	if (ws.host && room.format.id === "identity" && d.type === "standin") {
+	if (ws.host && room.ai && d.type === "standin") {
 		const s = room.roster[d.index];
 		if (!Number.isInteger(d.index) || d.index <= 0 || !s?.token || s.connected || s.bot || !match?.drafting || !match.tickets.has(match.seat(d.index))) throw Error("好友已重连或已完成选将");
 		s.auto = true;
@@ -290,7 +292,7 @@ async function handle(ws, d) {
 		}
 		return;
 	}
-	if (d.type === "auto" && match && seat && room.format.id === "identity") {
+	if (d.type === "auto" && match && seat && room.ai) {
 		seat.auto = !seat.auto;
 		if (seat.auto) match.takeover(n);
 		else match.syncControls();
@@ -305,13 +307,13 @@ async function handle(ws, d) {
 	else if (d.type === "network") await network();
 	else if (d.type === "tunnel") await tunnel();
 	else if (d.type === "offline") {
-		if (match && room.format.id !== "identity") throw Error("请先返回房间再关闭邀请");
+		if (match && !room.ai) throw Error("请先返回房间再关闭邀请");
 		stopNetwork();
 		room.invite = id();
 		for (const [j, s] of room.roster.entries())
 			if (j > 0 && !s.bot) {
-				match?.takeover(match.seat(j));
 				room.roster[j] = emptySlot(j);
+				match?.takeover(match.seat(j));
 			}
 	} else if (d.type === "save" && !match) configure(d);
 	else if (d.type === "forget") {
@@ -367,7 +369,7 @@ async function handle(ws, d) {
 			s = room.roster[j];
 		if (d.type === "mute") s.mute = !s.mute;
 		if (d.type === "kick" && j > 0) {
-			if (match && room.format.id !== "identity") return;
+			if (match && !room.ai) return;
 			s.socket?.close(4003, "removed");
 			s.socket = null;
 			delete s.token;
@@ -514,7 +516,7 @@ function serve(host, localClient = false) {
 				delete s.socket;
 				const slot = room.roster.indexOf(s);
 				setTimeout(() => {
-					if (!s.connected && room.roster[slot] === s && room.format.id === "identity" && !room.match?.drafting) room.match?.takeover(room.match.seat(slot));
+					if (!s.connected && room.roster[slot] === s && room.ai && !room.match?.drafting) room.match?.takeover(room.match.seat(slot));
 				}, 3000);
 				room.update();
 			});

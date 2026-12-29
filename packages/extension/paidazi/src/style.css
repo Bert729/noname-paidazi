@@ -173,10 +173,10 @@ main {
 .formats label {
 	grid-column: span 2;
 }
-.formats .military {
+.formats .with-ai {
 	grid-column: span 3;
 }
-.formats .military small {
+.formats .with-ai small {
 	color: inherit;
 	font-size: 1em;
 	font-weight: 600;

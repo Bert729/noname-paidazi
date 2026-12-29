@@ -271,7 +271,7 @@ function arenaState() {
 	if (!ready || !state.playing || !state.game?.board) return;
 	const { game: g, roster, seat, watch, view } = state;
 	const buttons = [...nav.querySelectorAll("button[data-c]")].map(n => [n.dataset.c, n.textContent]);
-	sendFrame({ type: "state", game: g, roster, seat, watch, view, format: state.format, buttons, voice: localStorage.getItem("pd-voice") === "on" });
+	sendFrame({ type: "state", game: g, roster, seat, watch, view, ai: state.ai, format: state.format, buttons, voice: localStorage.getItem("pd-voice") === "on" });
 }
 function toggleChat(focus = false) {
 	const show = focus || aside.classList.contains("fold");
@@ -499,19 +499,21 @@ function showModelSettings(visible) {
 }
 function setupTable() {
 	const formats = edit.formats;
-	if (!formats) {
+	if (!formats?.[0]?.aiOptions) {
 		main.innerHTML = '<section class="welcome"><h2>联机服务需要重启</h2><p>请先停止旧版牌搭子，再运行启动牌搭子.cmd。</p></section>';
 		return;
 	}
 	const previous = $('input[name="format"]:checked');
 	const nick = val("nick") ?? localStorage.getItem("pd-host") ?? "房主";
 	const option = (f, ai = "") => {
-		const checked = previous ? previous.value === f.id && previous.dataset.ai === ai : ai === "native";
+		const checked = previous ? previous.value === f.id && previous.dataset.ai === ai : f.id === "identity" && ai === "native";
 		const subtitle = strategies[ai] || f.size + " 人 · 真人";
-		return `<label${ai ? ' class="military"' : ""}><input type="radio" name="format" value="${f.id}" data-ai="${ai}" ${checked ? "checked" : ""}><span><strong>${esc(f.name)}</strong><small>${subtitle}</small></span></label>`;
+		return `<label${ai ? ' class="with-ai"' : ""}><input type="radio" name="format" value="${f.id}" data-ai="${ai}" ${checked ? "checked" : ""}><span><strong>${esc(f.name)}</strong><small>${subtitle}</small></span></label>`;
 	};
+	const aiTables = formats.flatMap(f => f.aiOptions.filter(Boolean).map(ai => option(f, ai)));
+	const humanTables = formats.filter(f => f.aiOptions.includes("")).map(f => option(f));
 	main.innerHTML = `<section class="welcome tables"><div class="eyebrow">无名杀 · 好友联机</div><h1>创建牌桌</h1>
-	<div class="formats" role="radiogroup" aria-label="选择模式">${formats.map(f => (f.id === "identity" ? option(f, "native") + option(f, "configured") : option(f))).join("")}</div>
+	<div class="formats" role="radiogroup" aria-label="选择模式">${aiTables.concat(humanTables).join("")}</div>
 	<p id="rules" aria-live="polite"></p><div class="row"><input id="nick" aria-label="你的昵称" maxlength="16" value="${esc(nick)}" placeholder="你的昵称">${b("open", "创建房间", "", "main")}${b("observe", "AI 观战")}</div>
 	<small>使用本机无名杀引擎，遵循 <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener">GPLv3</a>。开局即表示知悉并接受该许可。</small></section>`;
 	const update = () => {
@@ -520,7 +522,7 @@ function setupTable() {
 		const ai = selected.dataset.ai;
 		showModelSettings(ai === "configured");
 		$('[data-c="observe"]').hidden = !ai;
-		const policy = ai === "native" ? "出牌和响应由本机引擎处理，无需密钥。" : ai === "configured" ? modelLabel() : "需 " + f.size + " 位真人准备。";
+		const policy = ai === "native" ? "空位由原生 AI 补齐，可直接开局或邀请好友。" : ai === "configured" ? modelLabel() : "需 " + f.size + " 位真人准备。";
 		$("#rules").textContent = f.hint + " " + policy;
 	};
 	$(".tables").onchange = update;
@@ -533,12 +535,12 @@ function render() {
 	if (aside.hidden && (!open || g?.error || frame?.id === "native-board")) resetBoard();
 	$("#talk").hidden = watch || !!g?.report;
 	const self = roster[seat - 1];
-	const military = state.format?.id === "identity";
-	const custom = military && !state.native;
-	const label = military ? state.format.name + " · " + (custom ? strategies.configured : strategies.native) : state.format?.name;
+	const hasAI = !!state.ai;
+	const custom = state.ai === "configured";
+	const label = hasAI ? state.format.name + " · " + strategies[state.ai] : state.format?.name;
 	document.title = "牌搭子 · " + (open ? label : "好友联机");
 	$("header span").textContent = open ? label + "　/　" + roster.length + " 人" : "无名杀　/　联机";
-	nav.innerHTML = (host && !playing ? b("settings", "模型与偏好") + b("pool", "将池 · " + edit.pool.length) + b("persona", "人格") : "") + (playing && military && !g.report && self ? b("auto", self.auto ? "接管座位" : "托管") : "") + (playing && host ? (military ? b("tune", "牌桌设置") : "") + (watch && !g.report ? b("pause", g.paused ? "继续" : "暂停") + b("step", "单步") + b("view", "观战视角") : "") + b("again", "回房间") : "") + (host && open ? b("close", "关闭房间", "", "danger") : "");
+	nav.innerHTML = (host && !playing ? b("settings", "模型与偏好") + b("pool", "将池 · " + edit.pool.length) + b("persona", "人格") : "") + (playing && hasAI && !g.report && self ? b("auto", self.auto ? "接管座位" : "托管") : "") + (playing && host ? (hasAI ? b("tune", "牌桌设置") : "") + (watch && !g.report ? b("pause", g.paused ? "继续" : "暂停") + b("step", "单步") + b("view", "观战视角") : "") + b("again", "回房间") : "") + (host && open ? b("close", "关闭房间", "", "danger") : "");
 	if (host && playing && info.publicURL) nav.insertAdjacentHTML("afterbegin", b("publicLink", "复制公网链接"));
 	if (host && roster.some(s => s.canRecover) && (playing || info.network)) nav.insertAdjacentHTML("afterbegin", b("seats", "掉线座位"));
 	if (!open) {
@@ -547,8 +549,8 @@ function render() {
 	}
 	if (!playing) {
 		showModelSettings(custom);
-		const lobby = `<div class="bar"><h2>${watch ? "演武观战 · " : ""}${esc(label)}</h2><span class="muted">${roster.filter(s => s.connected).length} / ${roster.length} 位真人${military ? " · " + roster.filter(s => s.bot).length + " 位 AI" + (host && custom ? "　" + esc(modelLabel()) : "") : " · 纯真人"}</span></div>
-		<p class="muted">房主将池 · ${state.poolSize ?? edit.pool?.length ?? "—"} 将　${state.contest ? "比赛发将" : "普通发将"}　${esc(state.format.hint)}</p><div class="grid" data-size="${roster.length}">${roster.map((s, i) => `<article class="tile"><div class="row">${portrait(s.avatar, i)}<div><small>${i + 1} 号位 · ${state.format.id === "versus" ? (i === 0 || i === 3 ? "甲队 · " : "乙队 · ") : ""}${s.bot ? "AI" : i === 0 ? "房主" : "好友"}</small><b>${esc(s.name)}</b><small class="${s.ready ? "yes" : ""}">${s.bot ? (custom ? esc(s.persona) : "无名杀 AI") : s.vacant ? "待入座" : s.connected ? (s.ready ? "已准备" : "未准备") : "未连接"}</small></div></div><footer>${host ? (s.bot ? b("edit", "配置", i) + (!watch && i ? b("vacant", "留空", i) : "") : i && (military || !s.vacant) ? b("kick", s.connected || !military ? "移出" : "补 AI", i) : "") : s.bot || s.vacant ? b("swap", "换到这里", i) : ""}</footer></article>`).join("")}</div>
+		const lobby = `<div class="bar"><h2>${watch ? "演武观战 · " : ""}${esc(label)}</h2><span class="muted">${roster.filter(s => s.connected).length} / ${roster.length} 位真人${hasAI ? " · " + roster.filter(s => s.bot).length + " 位 AI" + (host && custom ? "　" + esc(modelLabel()) : "") : " · 纯真人"}</span></div>
+		<p class="muted">房主将池 · ${state.poolSize ?? edit.pool?.length ?? "—"} 将　${state.contest ? "比赛发将" : "普通发将"}　${esc(state.format.hint)}</p><div class="grid" data-size="${roster.length}">${roster.map((s, i) => `<article class="tile"><div class="row">${portrait(s.avatar, i)}<div><small>${i + 1} 号位 · ${state.format.id === "versus" ? (i === 0 || i === 3 ? "甲队 · " : "乙队 · ") : ""}${s.bot ? "AI" : i === 0 ? "房主" : "好友"}</small><b>${esc(s.name)}</b><small class="${s.ready ? "yes" : ""}">${s.bot ? (custom ? esc(s.persona) : "无名杀 AI") : s.vacant ? "待入座" : s.connected ? (s.ready ? "已准备" : "未准备") : "未连接"}</small></div></div><footer>${host ? (s.bot ? b("edit", "配置", i) + (!watch && i ? b("vacant", "留空", i) : "") : i && (hasAI || !s.vacant) ? b("kick", s.connected || !hasAI ? "移出" : "补 AI", i) : "") : s.bot || s.vacant ? b("swap", "换到这里", i) : ""}</footer></article>`).join("")}</div>
 		${
 			host && !watch
 				? `<section class="panel"><div class="bar"><b>邀请好友　${esc(state.version || "")}</b><div class="row">${!info.network ? b("network", "开启局域网") : b("offline", "关闭邀请")}${!info.publicURL ? b("tunnel", "开启公网邀请") : ""}</div></div><small>${info.network ? "在好友端粘贴完整邀请链接。请仅分享给信任的好友。" : "默认仅本机。开启邀请会在访客端口监听局域网，公网模式另启临时隧道。"}</small>${[info.publicURL, ...info.urls]
@@ -557,8 +559,8 @@ function render() {
 						.join("")}<small>${esc(info.status)}</small></section>`
 				: ""
 		}
-		${host && watch ? `<div class="panel row">指定大厅座位 <select id="pinSeat">${roster.map((s, i) => `<option value="${i + 1}">${i + 1} 号 · ${esc(s.name)}</option>`).join("")}</select><select id="pinRole">${options({ "": "随机身份", ...roles })}</select><select id="pinHero">${options({ "": "随机武将", ...poolOptions() })}</select></div>` : ""}
-		<div class="bar panel"><span>${host ? (military ? "空位可补 AI。所有真人准备后开局。" : "真人准备 " + roster.filter(s => s.connected && s.ready).length + " / " + roster.length + "，满员后即可开局。") : "你在 " + seat + " 号位，准备后等待房主开局。"}</span>${host ? b("start", watch ? "开始观战" : "开始游戏", "", "main") : b("ready", self.ready ? "取消准备" : "准备", "", "main")}</div>`;
+		${host && watch && state.format.id === "identity" ? `<div class="panel row">指定大厅座位 <select id="pinSeat">${roster.map((s, i) => `<option value="${i + 1}">${i + 1} 号 · ${esc(s.name)}</option>`).join("")}</select><select id="pinRole">${options({ "": "随机身份", ...roles })}</select><select id="pinHero">${options({ "": "随机武将", ...poolOptions() })}</select></div>` : ""}
+		<div class="bar panel"><span>${host ? (hasAI ? "空位可补 AI。所有真人准备后开局。" : "真人准备 " + roster.filter(s => s.connected && s.ready).length + " / " + roster.length + "，满员后即可开局。") : "你在 " + seat + " 号位，准备后等待房主开局。"}</span>${host ? b("start", watch ? "开始观战" : "开始游戏", "", "main") : b("ready", self.ready ? "取消准备" : "准备", "", "main")}</div>`;
 		if (main.innerHTML !== lobby) main.innerHTML = lobby;
 		if (host) $('[data-c="start"]').disabled = roster.some(s => !s.bot && (!s.connected || !s.ready));
 		return;
@@ -860,7 +862,7 @@ function command(type, i) {
 			send("join", { invite, code: val("recovery").trim() });
 			break;
 		case "seats":
-			pop("<h2>掉线座位</h2><p>好友用原浏览器重新打开邀请即可回座。丢失凭证时，给对应座位生成一次性恢复码。</p>" + d.roster.map((s, j) => (s.canRecover ? '<div class="row">' + esc(j + 1 + "号 · " + s.name) + b("recoverSeat", "生成恢复码", j) + (state.format.id === "identity" && g?.drafting && (g.waiting?.includes(j + 1) || g.acting === j + 1) ? b("standin", "交给 AI 选将", j) : "") + "</div>" : "")).join(""));
+			pop("<h2>掉线座位</h2><p>好友用原浏览器重新打开邀请即可回座。丢失凭证时，给对应座位生成一次性恢复码。</p>" + d.roster.map((s, j) => (s.canRecover ? '<div class="row">' + esc(j + 1 + "号 · " + s.name) + b("recoverSeat", "生成恢复码", j) + (state.ai && g?.drafting && (g.waiting?.includes(j + 1) || g.acting === j + 1) ? b("standin", "交给 AI 选将", j) : "") + "</div>" : "")).join(""));
 			break;
 		case "standin":
 			send(type, { index: i });
@@ -967,7 +969,7 @@ function command(type, i) {
 		case "offline":
 		case "forget":
 		case "kick":
-			if ((type === "again" && g?.report) || confirm({ again: "结束当前牌局并回到房间？", close: "关闭房间并让邀请失效？", offline: "断开所有访客并停止对外服务？", forget: "删除全部跨局记忆？", kick: state.format.id === "identity" ? "将此位置替换为 AI？" : "移出这位好友，重新开放座位？" }[type])) send(type, { index: i });
+			if ((type === "again" && g?.report) || confirm({ again: "结束当前牌局并回到房间？", close: "关闭房间并让邀请失效？", offline: "断开所有访客并停止对外服务？", forget: "删除全部跨局记忆？", kick: state.ai ? "将此位置替换为 AI？" : "移出这位好友，重新开放座位？" }[type])) send(type, { index: i });
 			break;
 		default:
 			send(type, { index: i });

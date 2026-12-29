@@ -613,7 +613,7 @@ function render(data) {
 	showHarvest(g);
 	choices(g);
 	const seat = state.roster[g.acting - 1];
-	const waiting = g.drafting && !g.acting ? (g.waiting?.length ? "等待 " + g.waiting.length + " 人选将，选齐后亮将" : "正在分配武将") : seat ? seat.name + (!seat.connected && !seat.bot && !seat.auto && (g.drafting || state.format.id !== "identity") ? " 等待重连…" : seat.bot || seat.auto || !seat.connected ? " 正在思考…" : " 正在操作…") : "";
+	const waiting = g.drafting && !g.acting ? (g.waiting?.length ? "等待 " + g.waiting.length + " 人选将，选齐后亮将" : "正在分配武将") : seat ? seat.name + (!seat.connected && !seat.bot && !seat.auto && (g.drafting || !state.ai) ? " 等待重连…" : seat.bot || seat.auto || !seat.connected ? " 正在思考…" : " 正在操作…") : "";
 	statusLine.textContent = g.report ? g.report.summary : activeDialog || (bounty && (!g.ticket || g.moves?.some(m => m.info?.harvestIndex != null))) ? "" : g.ticket ? [g.prompt, g.skill].filter(Boolean).join("　") : g.paused ? "已暂停" : waiting;
 	ui.arena.dataset.ticket = String(g.ticket || "");
 	if (lastTurn !== g.turn) {

@@ -10,7 +10,6 @@ import { security, CodeSnippet, ErrorManager } from "@/util/sandbox.js";
 import JSZip from "jszip";
 import { HTMLPoptipElement } from "@/library/poptip.js";
 import { CacheContext } from "@/library/cache/cacheContext.js";
-import { isLocalCharacterAllowed } from "@/init/localBans.js";
 
 // 用于标识Map、Set等对象在序列化中的类型
 // 使用了md5("__noname_type")的值作为键
@@ -5974,9 +5973,7 @@ else if (entry[1] !== void 0) stringifying[key] = JSON.stringify(entry[1]);*/
 				}
 			}
 
-			if (node._banning && !isLocalCharacterAllowed(character)) {
-				uiintro.addText("此版本不在比赛白名单中，无法在这里启用。");
-			} else if (node._banning) {
+			if (node._banning) {
 				var clickBanned = function () {
 					var banned = lib.config[this.bannedname] || [];
 					if (banned.includes(character)) {

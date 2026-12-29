@@ -1829,7 +1829,9 @@ export default {
 					const list2 = [];
 					const list3 = [];
 					const list4 = [];
-					const chosen = lib.config.continue_name || [];
+					event.contest = _status.mode === "normal" && !_status.brawl && get.config("contest_rules");
+					const previous = lib.config.continue_name || [];
+					const chosen = previous.some(id => id && (lib.config.banned.includes(id) || (event.contest && lordOnly.has(id)))) ? [] : previous;
 					game.saveConfig("continue_name");
 					event.chosen = chosen;
 					if (_status.mode === "zhong") {
@@ -2195,7 +2197,7 @@ export default {
 						}
 					}
 					// 比赛按表中的红、绿两池发将。未选中的常备主（仅主除外）回到普通将池。
-					const contest = !event.zhongmode && !stratagemMode && !_status.brawl;
+					const contest = event.contest;
 					if (contest) {
 						const pool = contestGroups(event.list, lib.characterReplace);
 						list2.splice(0, list2.length, ...pool.lords);
@@ -2482,7 +2484,7 @@ export default {
 					for (const currentPlayer of game.players) {
 						if ((event.stratagemMode || currentPlayer !== game.zhu) && currentPlayer !== game.me) {
 							event.list.randomSort();
-							const count = (!event.stratagemMode && !event.zhongmode && !_status.brawl && choiceCount[currentPlayer.identity]) || get.config(`choice_${currentPlayer.identity}`);
+							const count = (event.contest && choiceCount[currentPlayer.identity]) || get.config(`choice_${currentPlayer.identity}`);
 							event.ai(currentPlayer, event.list.splice(0, count), null, event.list);
 						}
 					}
@@ -2700,11 +2702,6 @@ export default {
 					_status.characterlist = list4.slice(0);
 					if (event.zhongmode) {
 						list = event.list.randomGets(8);
-					} else if (!_status.brawl && !game.online) {
-						const pool = contestGroups(event.list, lib.characterReplace);
-						event.list = pool.remaining;
-						event.list2 = pool.remaining.slice();
-						list = pool.lords.randomGets(4).concat(pool.general.randomGets(choiceCount.zhu));
 					} else {
 						const getZhuList = zhuList => {
 							const limitZhu = lib.configOL.limit_zhu;
@@ -2808,7 +2805,7 @@ export default {
 								num2 = 6;
 							}
 						} else {
-							num2 = (!_status.brawl && !game.online && choiceCount[identity]) || lib.configOL[`choice_${identity}`];
+							num2 = lib.configOL[`choice_${identity}`];
 						}
 						let str = "选择角色";
 						if (currentPlayer.special_identity) {

@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { banned } from "./rules.js";
 import { root } from "./catalog.js";
-// 仅用于预填菜单和建房时还没有加载的武将。选将时仍逐个检查白名单。
+// 初次进入游戏及主动恢复比赛参考名单时使用，之后以玩家的禁将设置为准。
 const common = banned
 	.filter(r => r.pack !== "guozhan")
 	.map(r => r.id)

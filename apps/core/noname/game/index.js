@@ -20,7 +20,6 @@ import { Check } from "./check.js";
 
 import { security } from "@/util/sandbox.js";
 import { save } from "@/util/config.js";
-import { savedBanValue } from "@/init/localBans.js";
 import { debounce } from "@/util/utils.js";
 
 export class Game {
@@ -9854,7 +9853,7 @@ ${e instanceof Error ? e.stack : String(e)}`);
 			base[key] = value;
 		}
 
-		save(storeKey, "config", savedBanValue(storeKey, value)).then(callback);
+		save(storeKey, "config", value).then(callback);
 	}
 	/**
 	 * @param { string } key

@@ -8,7 +8,6 @@ import { otherMenu } from "./menu/pages/otherMenu.js";
 import { startMenu } from "./menu/pages/startMenu.js";
 import { createEditor } from "./editor.js";
 import { Pagination } from "@/util/pagination.js";
-import { isLocalCharacterAllowed } from "@/init/localBans.js";
 import { substitutes } from "@/init/identityPool.js";
 
 export class Create {
@@ -832,7 +831,7 @@ export class Create {
 			if (lib.character[i].isHiddenInStoneMode) {
 				continue;
 			}
-			if ((!game.online && !isLocalCharacterAllowed(i)) || lib.config.banned.includes(i)) {
+			if (lib.config.banned.includes(i)) {
 				continue;
 			}
 			if (filter && filter(i)) {
@@ -1013,7 +1012,7 @@ export class Create {
 						continue;
 					}
 				}
-				if ((!game.online && !isLocalCharacterAllowed(i)) || lib.config.banned.includes(i)) {
+				if (lib.config.banned.includes(i)) {
 					continue;
 				}
 				if (lib.characterFilter[i] && !lib.characterFilter[i](get.mode())) {
@@ -3145,8 +3144,9 @@ export class Create {
 			if (type == "characterx") {
 				if (lib.characterReplace[item] && lib.characterReplace[item].length) {
 					const versions = lib.characterReplace[item];
-					const primary = versions.find(id => !substitutes.has(id));
-					item = !game.online && primary && versions.some(id => substitutes.has(id)) ? primary : versions.randomGet();
+					const contest = !_status.connectMode && !_status.brawl && get.mode() === "identity" && _status.mode === "normal" && get.config("contest_rules");
+					const primary = contest && versions.some(id => substitutes.has(id)) && versions.find(id => !substitutes.has(id));
+					item = primary || versions.randomGet();
 				}
 			}
 			node.link = item;

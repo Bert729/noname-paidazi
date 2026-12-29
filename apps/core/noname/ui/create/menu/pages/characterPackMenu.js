@@ -1,6 +1,6 @@
 import { menuContainer, popupContainer, updateActive, setUpdateActive, updateActiveCard, setUpdateActiveCard, menux, menuxpages, menuUpdates, openMenu, clickToggle, clickSwitcher, clickContainer, clickMenuItem, createMenu, createConfig } from "../index.js";
 import { ui, game, get, ai, lib, _status } from "noname";
-import { isLocalCharacterAllowed } from "@/init/localBans.js";
+import { referenceBans } from "@/init/localBans.js";
 
 export const characterPackMenu = function (connectMenu) {
 	/**
@@ -308,7 +308,7 @@ export const characterPackMenu = function (connectMenu) {
 								var listx = lib.characterSort[mode][this._link.config._name];
 								if (bool) {
 									for (var i = 0; i < listx.length; i++) {
-										if (isLocalCharacterAllowed(listx[i])) banned.remove(listx[i]);
+										banned.remove(listx[i]);
 									}
 								} else {
 									for (var i = 0; i < listx.length; i++) {
@@ -317,7 +317,7 @@ export const characterPackMenu = function (connectMenu) {
 								}
 								game.saveConfig(connectMenu ? "connect_" + modex.mode + "_banned" : get.mode() + "_banned", banned);
 								// 离线模式下同步当前模式的禁将快照，避免切换武将包后必须重启才生效
-								if (!connectMenu && mode === "mode_" + get.mode()) {
+								if (!connectMenu) {
 									lib.config.banned = banned;
 								}
 								updateActive();
@@ -494,6 +494,16 @@ export const characterPackMenu = function (connectMenu) {
 		node1.style.marginTop = "12px";
 		node3.style.marginTop = "7px";
 		node2.style.marginTop = "2px";
+		const setIdentityPool = reference => {
+			const hint = reference ? "用比赛名单替换身份模式的禁将设置？之后仍可逐个调整。" : "清空身份模式的禁将设置？武将包开关不会改变。";
+			if (!confirm(hint)) return;
+			const banned = reference ? referenceBans(lib.characterPack) : [];
+			game.saveConfig("identity_banned", banned);
+			if (get.mode() === "identity") lib.config.banned = banned;
+			updateActive();
+		};
+		ui.create.div(".lefttext", "套用比赛名单", start.firstChild, () => setIdentityPool(true)).style.marginTop = "12px";
+		ui.create.div(".lefttext", "清空身份禁将", start.firstChild, () => setIdentityPool(false));
 	}
 
 	updateNodes();

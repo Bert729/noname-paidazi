@@ -88,10 +88,10 @@ export const start = async (event, trigger, player) => {
 		return;
 	}
 
-	// 身份赛白名单可能没有任何国战专属武将，避免在空将池中等待选将。
+	// 避免在空将池中等待选将。
 	const restricted = _status.connectMode ? lib.configOL.banned : lib.config.guozhan_banned;
 	if (!game.online && (_status.connectMode || get.config("onlyguozhan")) && Object.keys(lib.characterPack.mode_guozhan).every(id => id.startsWith("gz_shibing") || restricted?.includes(id))) {
-		alert("当前比赛白名单没有国战专属武将，请选择标准身份模式。");
+		alert("当前没有可选的国战专属武将，请在武将菜单中启用。");
 		sessionStorage.setItem("noname_return_to_mode_select", "true");
 		game.reload();
 		return;

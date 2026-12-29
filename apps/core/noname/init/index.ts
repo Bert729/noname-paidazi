@@ -598,7 +598,7 @@ export async function boot() {
 		await Promise.allSettled(lib.extensions.map(loadExtension));
 	}
 
-	applyLocalBans(lib.config, lib.characterPack, lib.character);
+	await applyLocalBans(lib.config, { ...lib.characterPack, registered: lib.character }, (key, value) => game.promises.saveConfig(key, value));
 	if (lib.init.startBefore) {
 		lib.init.startBefore();
 		delete lib.init.startBefore;

@@ -19,7 +19,6 @@ import { security, ErrorManager } from "@/util/sandbox.js";
 import { assetURL, userAgentLowerCase, GeneratorFunction, AsyncFunction, characterDefaultPicturePath } from "@/util/index.js";
 
 import { defaultSplashs } from "@/init/onload/index.js";
-import { isLocalCharacterAllowed } from "@/init/localBans.js";
 import dedent from "dedent";
 import { PoptipManager, HTMLPoptipElement } from "./poptip.js";
 import { ZhanfaManager } from "./zhanfa.js";
@@ -5916,6 +5915,7 @@ export class Library {
 			},
 			config: {
 				update: function (config, map) {
+					map.contest_rules[config.identity_mode === "normal" ? "show" : "hide"]();
 					if (config.identity_mode == "stratagem") {
 						map.round_one_use_fury.show();
 						map.nei_auto_mark_camouflage.show();
@@ -6081,6 +6081,13 @@ export class Library {
 					restart: true,
 					frequent: true,
 					intro: "明忠模式与谋攻模式详见帮助",
+				},
+				contest_rules: {
+					name: "比赛发将规则",
+					init: false,
+					frequent: true,
+					restart: true,
+					intro: "标准身份局使用比赛常备主、仅主和同名替换规则，主公四常备加六普通，反七、忠八、内九。将池仍由你决定，可在武将菜单套用比赛名单或自行修改。",
 				},
 				player_number: {
 					name: "游戏人数",
@@ -10874,9 +10881,6 @@ export class Library {
 		 * @returns { boolean }
 		 */
 		characterDisabled(name, _characters, ...options) {
-			if (!game.online && !isLocalCharacterAllowed(name)) {
-				return true;
-			}
 			const character = lib.character[name];
 			if (!character || character.isUnseen) {
 				return true;

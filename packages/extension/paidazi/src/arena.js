@@ -164,7 +164,6 @@ function clearOffers() {
 	offered.clear();
 	controls.splice(0).forEach(c => c.close());
 	if (activeDialog) {
-		activeDialog.pdDetail?.remove();
 		activeDialog.close();
 		activeDialog = null;
 	}
@@ -205,27 +204,17 @@ function controlsFor(items) {
 function draft(items, g) {
 	ui.arena.classList.add("choose-character");
 	const preview = g.event === "bid";
-	const dialog = ui.create.dialog(preview ? "是否叫地主？　·　悬停或点击武将看技能" : "选择武将　·　" + state.format.roles[g.role], [items.map(([m]) => m.key), "character"]);
+	const title = preview ? "是否叫地主？　·　悬停或点击武将看技能" : "选择武将　·　" + state.format.roles[g.role] + "　·　右键查看技能";
+	const dialog = ui.create.dialog(title + (items.some(([m]) => m.profile?.group === "shen") ? "　·　神将选定后自选势力" : ""), [items.map(([m]) => m.key), "character"]);
 	dialog.classList.add("pd-draft");
 	dialog.classList.toggle("pd-bid", preview);
-	const detail = ui.create.div(".pd-summary", ui.arena);
-	dialog.pdDetail = detail;
 	dialog.buttons.forEach((node, i) => {
 		const [m, index] = items[i];
 		if (preview) {
 			node.dataset.preview = String(index);
 			node.onclick = null;
 		} else action(node, m, index);
-		const show = () => {
-			const bounds = ui.arena.getBoundingClientRect(),
-				top = dialog.getBoundingClientRect().top;
-			const zoom = bounds.width / ui.arena.offsetWidth;
-			detail.style.bottom = (bounds.bottom - top + 8) / zoom + "px";
-			detail.style.maxHeight = Math.min(165, Math.max(32, (top - 60) / zoom)) + "px";
-			detail.textContent = m.label + "　" + m.info;
-		};
-		node.addEventListener("pointerenter", show);
-		node.addEventListener("focus", show);
+		lib.setHover(node, ui.click.hoverplayer, 500);
 	});
 	activeDialog = dialog;
 }
@@ -734,6 +723,7 @@ function render(data) {
 	const g = state.game;
 	if (!g?.board) return;
 	const focus = (state.watch ? state.view : state.seat) || 1;
+	if (focus !== layoutSeat || currentTicket !== g.ticket || g.report) closeIntro();
 	if (focus !== layoutSeat) {
 		clearJudgment();
 		clearDuel();
@@ -765,6 +755,57 @@ function render(data) {
 	settleCards(g);
 	showJudgment(g.judgment);
 }
+let intro;
+function closeIntro() {
+	if (intro?.isConnected && !intro.classList.contains("removing")) intro._close();
+	intro = null;
+}
+// 技能、装备、判定牌和资料入口均由本体生成。补充联机座位和本视角可见的标记。
+function openIntro(node, event) {
+	closeIntro();
+	const dialog = ui.click.intro.call(node, event);
+	// 捕获阶段拦截了点击，补上本体原本在冒泡阶段执行的收尾，避免吞掉下一次选牌。
+	if (_status.clicked) ui.click.window();
+	if (!dialog) return;
+	intro = dialog;
+	const onclose = dialog._onclose;
+	dialog._onclose = () => {
+		if (intro === dialog) intro = null;
+		onclose?.call(dialog);
+	};
+	const n = bySeat(node);
+	dialog.pdSeat = n;
+	if (!n) return;
+	const s = state.roster[n - 1];
+	const g = state.game;
+	const p = g.board[n - 1];
+	const role = g.all?.[n - 1]?.role || p.role || (n === layoutSeat ? g.role : "");
+	const seat = ui.create.div(".text.center");
+	seat.textContent = [n + "号 " + s.name, state.format.roles[role], s.bot && (state.native ? "无名杀 AI" : s.persona)].filter(Boolean).join(" · ");
+	dialog.content.firstElementChild?.after(seat);
+	if (p.marks.length) ui.create.div(".text", dialog.content).textContent = "标记　" + p.marks.join("、");
+	if (g.all?.[n - 1]?.hand.length) {
+		dialog.addText("手牌");
+		dialog.addSmall(g.all[n - 1].hand.map(c => makeCard(c)));
+	}
+	// 自动发动与点击发动由房主引擎裁决，客户端不能直接执行本机技能。
+	for (const button of dialog.querySelectorAll(".underlinenode, .skillbutton")) button.remove();
+	const action = (label, type, data) => {
+		const button = ui.create.div(".menubutton.pointerdiv", dialog.content);
+		button.textContent = label;
+		button.listen(e => {
+			e.stopPropagation();
+			notify(type, data);
+			closeIntro();
+		});
+	};
+	if (!state.watch && state.seat !== n && !g.report) {
+		dialog.addText("发送交互表情");
+		["鲜花", "鸡蛋", "酒杯", "拖鞋"].forEach((label, index) => action(index + 1 + " " + label, "emotion", { to: n, index }));
+	}
+	if (state.canMute && s.bot) action(s.mute ? "取消静音" : "静音", "mute", { i: n - 1 });
+	lib.placePoppedDialog(dialog, event);
+}
 function inspectPlayer(event) {
 	// 标记身份优先于目标点选。交给原生菜单改徽标，不上报给牌局。
 	const badge = event.target.closest(".player[data-pd-seat] > .identity");
@@ -776,14 +817,14 @@ function inspectPlayer(event) {
 	const preview = event.target.closest("[data-preview]");
 	if (preview) {
 		event.stopImmediatePropagation();
-		notify("inspect", { ticket: currentTicket, index: Number(preview.dataset.preview) });
+		openIntro(preview, event);
 		return;
 	}
 	if (event.target.closest("[data-choice]")) return;
 	if (event.target.closest(".player") && !event.target.closest(".dialog")) {
 		event.stopImmediatePropagation();
 		const n = bySeat(event.target);
-		if (n) notify("detail", { i: n - 1 });
+		if (n) openIntro(player(n), event);
 	}
 }
 function showPile({ left, cards }) {
@@ -811,7 +852,7 @@ let cursor;
 function throwAtCursor(index) {
 	if (!state || state.watch || state.game.report || document.querySelector(".pd-pile[open]")) return;
 	const under = cursor && document.elementsFromPoint(cursor.x, cursor.y).find(el => bySeat(el));
-	const n = bySeat(under || document.querySelector(".player[data-pd-seat]:hover"));
+	const n = intro?.isConnected ? intro.pdSeat : bySeat(under || document.querySelector(".player[data-pd-seat]:hover"));
 	if (n && n !== state.seat) notify("emotion", { to: n, index });
 }
 function keyboard(e) {
@@ -819,7 +860,8 @@ function keyboard(e) {
 	if (!state) return;
 	if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || e.target.closest?.("input,textarea,[contenteditable]")) return;
 	const digit = e.code?.match(/^(?:Numpad|Digit)([1-4])$/)?.[1] || e.key;
-	if (e.key === "Escape") notify("fold");
+	if (e.key === "Escape" && intro?.isConnected) closeIntro();
+	else if (e.key === "Escape") notify("fold");
 	else if (e.key === "Enter") {
 		e.preventDefault();
 		notify("chat", { focus: true });
@@ -832,6 +874,8 @@ function keyboard(e) {
 }
 function setup() {
 	lib.config.right_click = "off";
+	lib.config.show_group = true;
+	lib.config.show_sex = true;
 	lib.config.card_animation_info = false;
 	lib.config.link_style2 = "chain";
 	lib.config.jiu_effect = true;
@@ -884,14 +928,14 @@ function setup() {
 			if (!candidate && !n) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
-			if (candidate) notify("inspect", { ticket: currentTicket, index: Number(candidate.dataset.choice ?? candidate.dataset.preview) });
-			else notify("detail", { i: n - 1 });
+			openIntro(candidate || player(n), e);
 		},
 		true
 	);
 	window.addEventListener("message", e => {
 		if (e.source !== parent || e.origin !== location.origin) return;
 		if (e.data.type === "reconnect") {
+			closeIntro();
 			cancelChoice();
 			currentTicket = undefined;
 		}

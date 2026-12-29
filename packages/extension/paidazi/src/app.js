@@ -22,7 +22,6 @@ let state = {},
 	slow = false,
 	loadTimer,
 	reported = false,
-	detailSeat,
 	chatTab = "chat",
 	lastLog,
 	locked = false;
@@ -271,7 +270,7 @@ function arenaState() {
 	if (!ready || !state.playing || !state.game?.board) return;
 	const { game: g, roster, seat, watch, view } = state;
 	const buttons = [...nav.querySelectorAll("button[data-c]")].map(n => [n.dataset.c, n.textContent]);
-	sendFrame({ type: "state", game: g, roster, seat, watch, view, ai: state.ai, format: state.format, buttons, voice: localStorage.getItem("pd-voice") === "on" });
+	sendFrame({ type: "state", game: g, roster, seat, watch, view, ai: state.ai, native: state.native, canMute: state.host && !state.native, format: state.format, buttons, voice: localStorage.getItem("pd-voice") === "on" });
 }
 function toggleChat(focus = false) {
 	const show = focus || aside.classList.contains("fold");
@@ -305,25 +304,11 @@ window.addEventListener("message", e => {
 		case "command":
 			if ([...nav.querySelectorAll("[data-c]")].some(b => b.dataset.c === d.cmd)) command(d.cmd);
 			break;
-		case "inspect": {
-			const move = (state.game?.preview || state.game?.moves)?.[d.index];
-			if (move?.kind === "hero" && d.ticket === state.game.ticket)
-				pop(
-					"<h2>" +
-						esc(move.label) +
-						"</h2>" +
-						move.info
-							.split(" / ")
-							.map(s => "<p>" + esc(s) + "</p>")
-							.join("")
-				);
+		case "mute":
+			if (state.host && !state.native && state.roster[d.i]?.bot) command("mute", d.i);
 			break;
-		}
 		case "pile":
 			send("pile");
-			break;
-		case "detail":
-			command("detail", d.i);
 			break;
 		case "emotion":
 			send("emotion", { to: d.to, index: d.index });
@@ -978,19 +963,9 @@ function command(type, i) {
 			send(type, { index: i });
 			modal.close();
 			break;
-		case "throw":
-			send("emotion", { to: detailSeat, index: i });
-			modal.close();
-			break;
 		case "results":
 			pop(results(g.report));
 			break;
-		case "detail": {
-			detailSeat = i + 1;
-			const p = g.board[i];
-			pop(`<h2>${p.n} 号 · ${esc(p.name || s.name)}</h2><p>${esc(s.name)}　${s.bot ? (d.native ? "无名杀 AI" : esc(s.persona)) : "真人"}　${esc(d.format.roles[p.role || (d.seat === p.n ? g.role : "")] || "")}</p><p>装备　${esc(p.equip.join("、") || "无")}</p><p>判定　${esc(p.judge.join("、") || "无")}</p><p>标记　${esc(p.marks.join("、") || "无")}</p>${p.skills.map(t => "<p>" + esc(t) + "</p>").join("")}${g.all ? "<p>手牌　" + esc(g.all[i].hand.map(x => x.label).join("、")) + "</p>" : ""}${!d.watch && d.seat !== p.n && !g.report ? '<div class="row">' + ["鲜花", "鸡蛋", "酒杯", "拖鞋"].map((label, j) => b("throw", j + 1 + " " + label, j)).join("") + "</div>" : ""}${d.host && s.bot && !d.native ? b("mute", s.mute ? "取消静音" : "静音", i) : ""}`);
-			break;
-		}
 		case "view":
 			pop('<h2>观战视角</h2><div class="row">' + b("focus", "全身份", 0) + d.roster.map((s, j) => b("focus", j + 1 + " 号 " + s.name, j + 1)).join("") + "</div>");
 			break;

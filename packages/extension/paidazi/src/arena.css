@@ -137,9 +137,6 @@
 		display: none;
 	}
 }
-#arena .pd-summary:empty {
-	display: none;
-}
 #arena .pd-bubble {
 	transition: none;
 }
@@ -155,25 +152,6 @@
 }
 #arena .pd-thinking > .pd-name {
 	color: #ffe071;
-}
-#arena .pd-summary {
-	position: absolute;
-	left: 50%;
-	transform: translateX(-50%);
-	z-index: 16;
-	border-radius: 9px;
-	background: #20170fe6;
-	color: #fff5df;
-	width: min(640px, 75%);
-	box-sizing: border-box;
-	display: block;
-	text-align: left;
-	font:
-		16px/1.6 "Microsoft YaHei",
-		sans-serif;
-	padding: 8px 16px;
-	transition: none;
-	overflow: auto;
 }
 #arena [data-choice] {
 	cursor: pointer;

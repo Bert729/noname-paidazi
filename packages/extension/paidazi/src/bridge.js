@@ -229,6 +229,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			log(kind, e.player, null, e.cards.map(tr).join("、"));
 			pending.at(-1).faces = e.cards.map(card);
 		} else if (kind === "phase") log(kind, e.player);
+		else return;
+		if (native && automated.has(seat(e.player))) paceAction(kind, e.player);
 	}
 	// 房间管重连和座位。原生 Client 只在隔离页内接触引擎对象，不能把 exec、父事件或技能快照转发给浏览器。
 	const sessions = new Map();
@@ -395,6 +397,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			const options = fixed(p) ? [lock.hero] : group.flatMap(choices);
 			if (!options.length) throw Error("当前将池中可选武将不足");
 			if (automated.has(seat(p))) {
+				await waitForAI(800);
 				const id = fixed(p) ? lock.hero : options.randomGet();
 				return { p, id, faction: lib.character[id].group === "shen" ? ["wei", "shu", "wu", "qun"].randomGet() : null };
 			}
@@ -674,23 +677,27 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		if (paused && !stepOnce) game.pause2();
 		else game.resume2();
 	};
+	// 只对已经公开的操作计时，避免无牌可响应时也让每个座位等一遍。
+	const actionDelay = { phase: 500, useCard: 1050, respond: 750, useSkill: 850, logSkillBegin: 850, discard: 600 };
+	const waitForAI = ms => new Promise(resolve => setTimeout(resolve, ms / pace));
+	/**
+	 * 先同步可见动作，再由引擎在下一次事件调度前等候。观战暂停和单步使用独立的暂停锁。
+	 * @param {string} kind 引擎事件名
+	 * @param {Player} player 行动者
+	 */
+	function paceAction(kind, player) {
+		if (!actionDelay[kind] || done) return;
+		send({ type: "sync", ...state(), acting: seat(player) });
+		if (stepOnce && kind === "useCard") {
+			stepOnce = false;
+			game.pause2();
+		} else if (!paused) {
+			_status.pauseManager.setDelay(waitForAI(actionDelay[kind]));
+		}
+	}
 	lib.arenaReady.push(() => {
 		lib.config.version = lib.version;
 		lib.config.duration = native ? 100 : 12;
-		if (native) {
-			game.globalEventHandlers.pushHandler("useCard", (e, { state }) => {
-				if (state !== "begin" || seen.has(e) || !automated.has(seat(e.player))) return;
-				if (stepOnce) {
-					stepOnce = false;
-					game.pause2();
-				} else if (!paused) {
-					game.pause2();
-					setTimeout(() => {
-						if (!paused) game.resume2();
-					}, 480 / pace);
-				}
-			});
-		}
 		game[mode === "versus" ? "chooseCharacterTwo" : "chooseCharacter"] = () =>
 			game.createEvent("chooseCharacter", false).setContent(async () => {
 				await draft();

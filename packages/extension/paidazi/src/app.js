@@ -688,7 +688,7 @@ const val = k => $("#" + k)?.value;
 function config(tune) {
 	const c = edit.config;
 	if (tune && state.native) {
-		pop(`<h2>无名杀原生 AI</h2><div class="fields">${field("出牌演示倍速", "speed", c.speed, "number", 'step="any" min="0.25" max="25"')}</div><p>${b("applyTune", "应用设置", "", "main")}</p>`);
+		pop(`<h2>无名杀原生 AI</h2><p class="muted">默认 1 倍，AI 每次用牌停留约 1 秒。调到 0.5 倍可看得更慢。所有原生 AI 牌桌共用此设置。</p><div class="fields">${field("操作倍速", "speed", c.nativeSpeed, "number", 'step="any" min="0.25" max="25"')}</div><p>${b("applyTune", "应用设置", "", "main")}</p>`);
 		return;
 	}
 	const people = state.roster.map((s, i) => (s.bot ? b("mute", (s.mute ? "取消静音 " : "静音 ") + s.name, i) : "")).join("");
@@ -916,7 +916,7 @@ function command(type, i) {
 				Object.assign(data, { model: val("model"), url: val("url"), mode: val("mode"), fast: $("#fast").checked, unlimited: $("#unlimited").checked, debug: $("#debug").checked, cross: $("#cross").checked });
 				send("save", { config: data, key: val("key"), clearKey: $("#clearKey").checked });
 				$("#key").value = "";
-			} else send("tune", data);
+			} else send("tune", state.native ? { nativeSpeed: data.speed } : data);
 			modal.close();
 			break;
 		}

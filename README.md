@@ -1,6 +1,6 @@
 # 无名杀 · 牌搭子联机版
 
-基于 [libnoname/noname v1.11.7](https://github.com/libnoname/noname/tree/v1.11.7) 的个人修改版，沿用 [GPL-3.0](./LICENSE)。军争八人场支持好友联机、AI 补位和观战，包含自定义将池、Bert（谋关羽、谋赵云）和涛（王濬、张裕、孙策、郭淮、吕据）两个自制武将包。默认的本地 AI 无需模型密钥。
+基于 [libnoname/noname v1.11.7](https://github.com/libnoname/noname/tree/v1.11.7) 的个人修改版，沿用 [GPL-3.0](./LICENSE)。军争八人、2v2 和斗地主均支持好友联机、无名杀原生 AI 补位和观战。房主可在「牌桌设置」调整原生 AI 的操作倍速，无需模型密钥。游戏包含自定义将池、Bert（谋关羽、谋赵云）和涛（王濬、张裕、孙策、郭淮、吕据）两个自制武将包。
 
 ## 第一次玩（Windows x64）
 

@@ -16,7 +16,7 @@ export class Match {
 		this.offset = take(this.format.id === "versus" ? [0, 2] : candidates);
 		this.drafting = true;
 		const humans = this.roster.flatMap((s, i) => (s.bot ? [] : [i + 1]));
-		this.options = { ...options, humans, speed: this.config.speed, bots: this.botSeats(), lock: pinned && { ...pinned, seat: this.seat(pinned.seat - 1) } };
+		this.options = { ...options, humans, speed: room.config.nativeSpeed, bots: this.botSeats(), lock: pinned && { ...pinned, seat: this.seat(pinned.seat - 1) } };
 		this.tickets = new Map();
 		this.blocked = new Map();
 		this.automatic = [];
@@ -52,7 +52,7 @@ export class Match {
 	/** 更新引擎中由本体接管的座位，保留真人正在进行的操作。 */
 	syncControls(step = false) {
 		if (!this.native || this.closed || this.report || !this.engine) return;
-		this.engine.page.evaluate(args => window.paidaziControls?.(args), { bots: this.botSeats(), paused: this.paused, step, speed: this.room.config.speed }).catch(e => this.fail(e.message));
+		this.engine.page.evaluate(args => window.paidaziControls?.(args), { bots: this.botSeats(), paused: this.paused, step, speed: this.room.config.nativeSpeed }).catch(e => this.fail(e.message));
 	}
 	async start() {
 		try {
@@ -305,6 +305,7 @@ export class Match {
 			if (d.event === "bid") {
 				// 欢乐斗地主本体的叫地主策略为等概率叫或不叫，第三家由发将流程直接确定。
 				this.room.update();
+				await wait(900 / this.room.config.nativeSpeed);
 				index = Math.random() < 0.5 ? 0 : 1;
 			} else index = d.moves.length === 1 || this.drafting ? 0 : -1;
 		}

@@ -1,7 +1,7 @@
 import { guesses, local } from "./mind.js";
 import { setTimeout as wait } from "node:timers/promises";
 
-export const defaults = { url: "https://api.deepseek.com", model: "deepseek-flash", mode: "hybrid", fast: false, timeout: 6500, concurrency: 2, unlimited: false, think: 450, budget: 100000, money: 5, inputPrice: 2, outputPrice: 8, cross: false, muted: false, debug: false, speed: 1 };
+export const defaults = { url: "https://api.deepseek.com", model: "deepseek-flash", mode: "hybrid", fast: false, timeout: 6500, concurrency: 2, unlimited: false, think: 450, budget: 100000, money: 5, inputPrice: 2, outputPrice: 8, cross: false, muted: false, debug: false, speed: 1, nativeSpeed: 1 };
 export function settings(data) {
 	const clean = { ...defaults };
 	for (const [k, min, max] of [
@@ -13,6 +13,7 @@ export function settings(data) {
 		["inputPrice", 0, 5000],
 		["outputPrice", 0, 5000],
 		["speed", 0.25, 25],
+		["nativeSpeed", 0.25, 25],
 	]) {
 		if (Number.isFinite(+data[k])) clean[k] = Math.max(min, Math.min(max, Number(data[k])));
 	}

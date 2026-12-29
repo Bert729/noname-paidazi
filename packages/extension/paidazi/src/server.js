@@ -359,7 +359,7 @@ async function handle(ws, d) {
 		match.step = 1;
 		match.syncControls(true);
 	} else if (d.type === "tune") {
-		const c = settings({ ...room.config, speed: d.speed, muted: d.muted });
+		const c = settings(room.native ? { ...room.config, nativeSpeed: d.nativeSpeed } : { ...room.config, speed: d.speed, muted: d.muted });
 		Object.assign(room.config, c);
 		match?.syncControls();
 		revision++;

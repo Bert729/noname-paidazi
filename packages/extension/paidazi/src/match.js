@@ -165,7 +165,26 @@ export class Match {
 		return !!(s?.bot && !s.mute && !this.drafting && !this.closed && !this.report && !this.error && !this.paused && !this.config.muted && this.config.mode !== "local" && this.frame?.board[n - 1] && !this.frame.board[n - 1].dead);
 	}
 	conversation() {
-		return { seats: this.roster.map((s, i) => ({ n: i + 1, nickname: s.name, hero: this.frame.board[i].short })), messages: this.chats.slice(-12).map(({ seq, from, text, round }) => ({ seq, from, text, round })) };
+		const context = { seats: this.roster.map((s, i) => ({ n: i + 1, nickname: s.name, hero: this.frame.board[i].short })), messages: this.chats.slice(-12).map(({ seq, from, text, round }) => ({ seq, from, text, round })) };
+		if (this.config.mode === "pure" && this.config.fast && this.format.id === "identity") {
+			// 按真人发言之前的公开记录消解“你”，不能让等待模型时的下一次出牌改变指代。
+			const last = this.chats.findLast(e => !e.ai);
+			const before = last && this.events.slice(0, last.seq - 1);
+			const actor = before?.findLast(e => e.round === last.round && e.from !== last.from && (e.kind === "useCard" || e.kind === "useSkill" || e.kind === "give" || (e.kind === "chat" && e.ai)));
+			const gift = before?.findLast(e => e.round === last.round && e.kind === "give");
+			// 只使用真人发话前本回合已公开的拼点指向，不读取选牌记录或事后揭牌。
+			const duel = before?.findLast(e => e.kind === "phase" || e.kind === "duelStart" || e.kind === "compareResult");
+			context.facts = {
+				duel: duel?.kind === "duelStart" && duel.round === last.round ? { from: duel.from, targets: duel.targets, by: duel.by } : undefined,
+				addressed: actor?.from,
+				actor: before?.findLast(e => e.round === last.round && e.from !== last.from && ["useCard", "useSkill", "give"].includes(e.kind))?.from,
+				turn: before?.findLast(e => e.kind === "phase")?.from,
+				giver: gift?.from,
+				spent: this.events.filter(e => e.kind === "useSkill" && e.text === "业炎").map(e => e.from),
+				lastHuman: last && { seq: last.seq, from: last.from, round: last.round, text: last.text },
+			};
+		}
+		return context;
 	}
 	// 一次结算中连续出现的公开事件合并给模型。AI 发言只进入后续上下文，不递归触发新的请求。
 	schedule(e) {
@@ -218,7 +237,13 @@ export class Match {
 		// 只有选中的座位可以看自己的身份、手牌和计划，且仍可选择沉默。
 		const m = this.minds[n - 1],
 			utterance = {};
-		const text = await this.models.request(m, projection(this.frame, n), "voice", utterance, { ...context, events });
+		const recentReplies =
+			context.facts &&
+			this.chats
+				.filter(e => e.ai && e.from === n)
+				.slice(-5)
+				.map(e => e.text);
+		const text = await this.models.request(m, projection(this.frame, n), "voice", utterance, { ...context, events, recentReplies });
 		log.model = this.roster[n - 1].model || this.config.model;
 		log.purpose = utterance.purpose;
 		if (utterance.fallback) log.fallback = utterance.fallback;

@@ -64,6 +64,7 @@ for (const mode of Object.keys(modes)) config[mode + "_banned"] = [];
 export const onlinePacks = [...characters.map(name => "/character/" + name + ".js"), ...Object.keys(modes).map(name => "/mode/" + name + ".js")];
 // 部分武将直接引用同名国战版本的立绘。
 export const sharedPortraits = new Set(Object.values(catalog.portraits).map(file => "/image/character/" + file));
+sharedPortraits.add("/image/character/hidden_image.jpg");
 Object.assign(config, { show_splash: "off", new_tutorial: true, mode: "identity", cards: ["standard", "extra"], characters, localTaoPackSeen: true, extension_auto_import: false, extensions: [], plays: [], background_music: "music_off", background_audio: false, background_speak: false, confirm_exit: false, auto_check_update: false, card_style: "default", totouched: true, toscrolled: true, touchscreen: false, enable_drag: false, auto_confirm: true });
 const manifest = readFileSync(join(dist, "game/package.js"), "utf8") + "\nObject.assign(window.noname_package,{character:Object.fromEntries(" + JSON.stringify(characters) + '.map(id=>[id,window.noname_package.character[id]])),card:{standard:"标准",extra:"军争"},mode:' + JSON.stringify(modes) + ",play:{},music:{},font:{}});";
 export const types = { ".mp3": "audio/mpeg", ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json", ".jpg": "image/jpeg", ".webp": "image/webp", ".png": "image/png", ".gif": "image/gif", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf" };

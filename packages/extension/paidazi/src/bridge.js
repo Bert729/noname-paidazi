@@ -91,7 +91,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		turn: seat(_status.currentPhase),
 		left: ui.cardPile?.childElementCount || 0,
 		events: pending.splice(0),
-		private: seats.map(p => ({ role: position(p), hand: hand(p) })),
+		private: seats.map(p => ({ role: position(p), hand: hand(p), hiddenHero: p.name === "unknown" ? p.name1 : undefined })),
 	});
 	function log(kind, p, target, text = "", amount = 0) {
 		pending.push({ kind, from: seat(p), to: seat(target), text, amount, round: game.roundNumber || 0 });

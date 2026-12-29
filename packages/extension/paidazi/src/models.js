@@ -31,6 +31,7 @@ export function settings(data) {
 export function projection(frame, n) {
 	const { board, turn, round, left, seat, event, moves, prompt, id, phase, skill } = frame;
 	const current = { board, turn, round, left, seat: n, role: frame.private[n - 1].role, hand: frame.private[n - 1].hand };
+	if (frame.private[n - 1].hiddenHero) current.hiddenHero = frame.private[n - 1].hiddenHero;
 	if (frame.type === "ask" && n === seat) Object.assign(current, { event, moves, prompt, id, phase, skill });
 	return current;
 }

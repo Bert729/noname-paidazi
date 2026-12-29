@@ -33,6 +33,27 @@ function area(p, node, cards, isEquip) {
 		}
 	}
 }
+function displayHero(p, hero, hidden) {
+	if (p.name) p.uninit();
+	if (hero === "unknown") {
+		p.name = p.name1 = "unknown";
+		p.classList.add("fullskin", "unseen", "unseen_show");
+		p.node.avatar.setBackgroundImage("image/character/hidden_image.jpg");
+		p.node.avatar.show();
+		p.node.count.show();
+		return;
+	}
+	if (!lib.character[hero]) throw Error("本机缺少武将 " + hero + "，请同步好友端");
+	if (hidden || !lib.character[hero].hasHiddenSkill) return p.init(hero, false);
+	// 亮将已在房主端结算，客户端只初始化公开立绘，不再触发一次暗置。
+	const noclick = p.noclick;
+	try {
+		p.noclick = true;
+		p.init(hero, false);
+	} finally {
+		p.noclick = noclick;
+	}
+}
 function displayPlayer(data) {
 	const p = player(data.n),
 		s = state.roster[data.n - 1];
@@ -46,13 +67,13 @@ function displayPlayer(data) {
 	p.node.nameol.title = p.node.nameol.textContent;
 	p.node.nameol.classList.add("pd-name");
 	if (data.hero) {
-		if (data.hero !== p.name || p.pdSkills !== data.skills.join("|")) {
-			if (!lib.character[data.hero]) throw Error("本机缺少武将 " + data.name + "，请同步好友端");
-			if (data.hero !== p.name) {
-				if (p.name) p.uninit();
-				p.init(data.hero, false);
-			}
-			p.skills = (data.skillIds || lib.character[data.hero].skills).filter(id => lib.skill[id]);
+		// 暗置时只有本人能看到原将。换座或切换观战视角时也要清掉上一视角的立绘。
+		const hidden = data.hero === "unknown";
+		const hero = hidden && data.n === layoutSeat && state.game.hiddenHero ? state.game.hiddenHero : data.hero;
+		const changed = hero !== p.name1 || data.hero !== p.name;
+		if (changed) displayHero(p, hero, hidden);
+		if (changed || p.pdSkills !== data.skills.join("|")) {
+			p.skills = (data.skillIds || lib.character[hero]?.skills || []).filter(id => lib.skill[id]);
 			p.pdSkills = data.skills.join("|");
 		}
 		p.group = data.group || p.group;

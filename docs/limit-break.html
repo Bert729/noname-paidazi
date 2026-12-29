@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>界限突破 · 武将技能对照 | 无名杀</title>
+<style>
+:root {
+	--paper: #f5f4ee;
+	--ink: #1d302e;
+	--teal: #156651;
+	--muted: #626e6a;
+	--line: #e0e2da;
+	--gold: #eccb8c;
+	--serif: "Source Han Serif SC","Songti SC","STSong","SimSun",serif;
+}
+* {box-sizing:border-box}
+body {margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 "Microsoft YaHei UI","PingFang SC",sans-serif}
+button,input,select {font:inherit;color:inherit}
+button {display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border:none;background:none;padding:0}
+button,input,select,label {touch-action:manipulation}
+button:focus-visible,input:focus-visible,select:focus-visible {outline:3px solid #c59546;outline-offset:2px}
+svg {width:18px;height:18px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
+h1,h2,h3,p {margin:0}
+.wrap {max-width:1480px;width:94%;margin:0 auto}
+.top {color:#fffdf2;background:linear-gradient(114deg,#112c2d,#183f38 52%,#102e2a);box-shadow:inset 0 -2px #c6a46b}
+.mast {display:flex;align-items:center;gap:17px;min-height:88px}
+.seal {position:relative;color:var(--gold);border:1px solid;border-radius:5px;width:42px;height:46px;display:grid;place-items:center;font:700 29px/1 var(--serif)}
+.seal::before {content:"";position:absolute;inset:3px;border:1px solid #e5c17b91;border-radius:2px}
+h1 {font:700 clamp(24px,2.3vw,33px)/1.2 var(--serif);letter-spacing:.07em}
+.intro {margin-right:auto}
+.intro p {font-size:12px;letter-spacing:.1em;color:var(--gold);margin-bottom:3px}
+.scope {display:flex;align-items:center;gap:11px;color:#dbe4da;font-size:14px}
+.scope b {color:#f5d395;font:600 20px/1.4 Georgia;margin-right:3px}
+.scope i {height:13px;width:1px;background:#bfcfc459}
+.print {color:#f6ebd5;padding:8px 13px;border-radius:6px;gap:8px;border:1px solid #ecd5a675;font-size:14px;margin-left:10px}
+.print:hover {background:#ffffff14}
+main {display:grid;grid-template-columns:clamp(236px,20vw,278px) minmax(0,1fr);gap:clamp(18px,2.3vw,34px);padding:24px 0 32px;align-items:start}
+aside,.board {background:#fff;border:1px solid #dbded4;border-radius:14px;box-shadow:0 3px 11px #263c3506;overflow:hidden}
+aside {position:sticky;top:16px;display:flex;flex-direction:column;max-height:calc(100vh - 136px);min-height:380px}
+.find {padding:15px 14px 0;border-bottom:1px solid var(--line)}
+.search {display:flex;gap:9px;align-items:center;border:1px solid #dee2db;color:var(--muted);background:#f8f9f6;border-radius:7px;padding:0 11px}
+.search:focus-within {outline:2px solid var(--teal);outline-offset:-1px}
+.search input {background:transparent;border:none;outline:none;width:100%;min-width:0;height:39px;color:var(--ink);font-size:14px;padding:0}
+.search input::placeholder {color:#74807c}
+.filters {display:flex;justify-content:space-evenly;gap:14px;margin-top:6px}
+.filters button {font-size:13px;gap:5px;padding:9px 3px;border-bottom:3px solid transparent;color:var(--muted)}
+.filters button[aria-pressed=true] {border-color:var(--teal);font-weight:bold;color:var(--teal)}
+.filters small {font:13px/1 Georgia}
+nav {padding:7px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#c0cec5 transparent}
+nav button {width:100%;text-align:left;justify-content:flex-start;gap:12px;padding:9px 12px;border-radius:8px;position:relative}
+nav button+button {margin-top:2px}
+nav button:hover {background:#f4f6f2}
+nav button[aria-current=true] {background:#e3efe9;color:#0b5842}
+nav button[aria-current=true]::before {content:"";position:absolute;width:3px;height:32px;background:var(--teal);left:0;border-radius:2px}
+.avatar {width:43px;height:46px;flex:none;display:grid;place-items:center;overflow:hidden;border-radius:7px;border:1px solid #16262415;background:#e2e6dd}
+.avatar img {object-fit:cover;width:100%;height:100%;min-height:0;object-position:50% 15%}
+nav strong {display:block;line-height:1.45;font-size:15px}
+nav small {display:block;font-size:12px;color:var(--muted);margin-top:3px}
+.ol {font:600 11px/1.3 Arial;color:#864a27;background:#f9efe1;border:1px solid #eedfc9;border-radius:4px;padding:2px 4px;margin-left:auto}
+#picker {display:none}
+#content {min-width:0}
+.toolbar,.heading,.options,.pager,label.switch,.switch i,.key,.caption {display:flex;align-items:center}
+.toolbar {justify-content:space-between;min-height:49px;margin:0 0 17px;gap:12px;flex-wrap:wrap}
+.heading {gap:11px}
+.faction {width:29px;height:31px;display:grid;place-items:center;color:white;border-radius:4px;font:bold 20px/1 var(--serif)}
+.faction[data-group="魏"] {background:#355987}
+.faction[data-group="蜀"] {background:#a44531}
+.faction[data-group="吴"] {background:#357655}
+.faction[data-group="群"] {background:#766851}
+h2 {font:700 clamp(27px,2.45vw,36px)/1.2 var(--serif);letter-spacing:.055em}
+.life {display:inline-flex;align-items:center;gap:5px;font-size:13px;color:#5c6c64}
+.life svg {color:#b05b4d;fill:currentColor;stroke:none;width:16px}
+.options {gap:21px}
+.pager {gap:10px}
+.pager span {font:14px/1.2 Consolas,monospace;color:var(--muted)}
+.pager b {color:var(--ink)}
+.pager button {width:32px;height:32px;background:#fff;border-radius:7px;border:1px solid #d5dad0}
+.pager button:hover {border-color:var(--teal);color:var(--teal)}
+.pager button:disabled {opacity:.45;cursor:default}
+.switch {gap:7px;font-size:13px;cursor:pointer;position:relative;color:#425650}
+.switch input {position:absolute;opacity:0}
+.switch i {width:30px;height:18px;padding:3px;border-radius:20px;background:#a6afaa;transition:background .15s}
+.switch i::after {content:"";background:white;width:12px;height:12px;border-radius:50%;box-shadow:0 1px 3px #0001}
+.switch input:checked+i {background:var(--teal)}
+.switch input:checked+i::after {margin-left:auto}
+.switch input:focus-visible+i {outline:3px solid #c59546;outline-offset:2px}
+.grid {display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr))}
+.banner {gap:3px;background:white}
+.hero {--base:#273d50;position:relative;isolation:isolate;overflow:hidden;padding:20px clamp(16px,2vw,30px);color:white;min-height:148px;background:var(--base);display:flex;flex-direction:column;justify-content:center}
+.hero:nth-child(2) {--base:#164e44}
+.hero:nth-child(3) {--base:#69402c}
+.hero::before {position:absolute;content:"";inset:0;background:repeating-linear-gradient(133deg,#ffffff05 0 1px,transparent 1px 14px);z-index:-2}
+.hero img {position:absolute;width:68%;min-width:170px;max-width:360px;height:100%;right:0;top:0;object-fit:cover;object-position:50% var(--pan,19%);mask-image:linear-gradient(90deg,transparent,#000 56%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 56%);z-index:-1}
+.hero::after {content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,var(--base),transparent 61%),linear-gradient(0deg,#051e2766,transparent 55%)}
+.hero small {color:#ffe1aa;font-weight:bold;font-size:13px;letter-spacing:.13em}
+.hero h3 {font:bold clamp(23px,2vw,30px)/1.3 var(--serif);letter-spacing:.05em;margin:7px 0;text-shadow:0 1px 6px #0006}
+.hero code {font:13px Consolas,"SFMono-Regular",monospace;color:#f1f3ec;text-shadow:0 1px 4px #0006}
+.skill {display:flow-root;border-top:1px solid var(--line)}
+.banner+.skill {border:none}
+.key {gap:13px;padding:14px clamp(15px,1.75vw,26px) 0;align-items:baseline}
+.key h3 {display:flex;align-items:center;gap:9px;font:700 21px/1.45 var(--serif);flex:none;color:#1e4239;letter-spacing:.06em}
+.key h3::before {content:"";width:9px;height:9px;transform:rotate(45deg);box-shadow:inset 0 0 0 2px #b38b49;outline:1px solid #dac8a4;outline-offset:2px;margin:0 3px}
+.key p {font-size:14px;line-height:1.75;color:#33594d;font-weight:500;border-left:1px solid #d6dcd4;padding-left:13px}
+.copy {margin:12px 0 19px}
+.cell {padding:0 clamp(15px,1.75vw,26px);line-height:1.88;overflow-wrap:anywhere}
+.cell+.cell {border-left:1px solid var(--line)}
+.cell small {display:none}
+mark {color:#75451d;background:#f8e7c7;border-radius:3px;font-weight:600;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.cell:nth-child(2) mark {color:#0e5c44;background:#d7f0e4}
+.cell:nth-child(3) mark {color:#863f2c;background:#fae0d4}
+.plain mark {background:none;color:inherit;font-weight:inherit}
+.same {background:#fbfcfa}
+.same .key p {font-size:12px;color:var(--muted)}
+.same .key h3::before {box-shadow:inset 0 0 0 2px #9ea9a5;outline-color:#d0d6d2}
+.same .cell {color:#4e5f58}
+.changes .same {display:none}
+.caption {gap:8px;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:14px;flex-wrap:wrap}
+#next {font-size:14px;font-weight:600;color:var(--teal);gap:4px}
+#empty {padding:68px 20px;text-align:center}
+#empty button {color:var(--teal);padding:10px;font-weight:bold}
+[hidden] {display:none!important}
+#printPages {display:none}
+@media (max-width:1050px) {
+	.wrap {width:96%}
+	main {grid-template-columns:217px minmax(0,1fr);gap:16px;padding-top:16px}
+	.options {gap:12px}
+	.cell {padding:0 15px;font-size:14px}
+	.scope {font-size:13px;gap:6px}
+	.hero {padding:17px 15px;min-height:130px}
+	.hero h3 {font-size:21px}
+	.hero img {min-width:0}
+	.hero code {font-size:11px}
+}
+@media (max-width:900px) {
+	.wrap {width:94%}
+	main {display:block}
+	.mast {min-height:76px;gap:10px}
+	.scope {display:none}
+	aside {position:static;min-height:0;margin-bottom:18px;border-radius:10px}
+	.find {display:grid;grid-template-columns:1fr 205px;align-items:center;padding:10px 12px;gap:6px;border:0}
+	.filters {margin:0;gap:3px}
+	.filters button {padding-bottom:6px}
+	nav {display:none}
+	#picker {display:block;margin:0 12px 11px;padding:8px;font-size:15px;min-height:40px;border-radius:6px;border:1px solid #d6dfd6;background:white}
+	.toolbar {margin-bottom:12px;min-height:38px}
+	#next {min-height:36px}
+}
+@media (max-width:640px) {
+	.mast {min-height:73px}
+	.seal {width:32px;height:37px;font-size:22px}
+	h1 {font-size:21px}
+	.intro p {font-size:11px;margin-bottom:3px;letter-spacing:.05em}
+	.print {margin-left:auto;padding:8px}
+	.print span {display:none}
+	.find {grid-template-columns:1fr auto;padding:9px 9px 0;gap:7px}
+	.find .search {padding:0 7px;gap:4px}
+	.search input {font-size:14px}
+	.filters button {padding:9px 3px 6px;font-size:12px}
+	.filters small {display:none}
+	#picker {margin:8px 9px 10px}
+	.heading {gap:8px}
+	.toolbar {display:grid;grid-template-columns:auto auto}
+	.options {display:contents}
+	.pager {justify-self:end;grid-column:2;grid-row:1;gap:6px}
+	.switch {grid-row:2;justify-self:start}
+	.switch:nth-child(2) {justify-self:end}
+	.key {display:block;padding-top:14px}
+	.key p {border:none;padding:0;margin-top:5px}
+	.same .key {display:flex}
+	.hero {padding:10px 9px;min-height:117px;justify-content:flex-end}
+	.hero img {width:100%;mask-image:none;-webkit-mask-image:none;object-position:50% 15%}
+	.hero::after {background:linear-gradient(0deg,#0d1a22ed,transparent 95%)}
+	.hero small {font-size:11px;letter-spacing:.04em}
+	.hero h3 {font-size:clamp(16px,4.4vw,21px);margin:2px 0}
+	.hero code {display:none}
+	.copy {display:block;margin:10px 0 15px}
+	.cell {font-size:15px;line-height:1.75}
+	.cell+.cell {border:0;margin-top:10px}
+	.cell small {display:inline;font-size:12px;color:#425971;font-weight:bold;margin-right:6px}
+	.cell:nth-child(2) small {color:var(--teal)}
+	.cell:nth-child(3) small {color:#8e492d}
+	.caption {margin-top:10px}
+}
+@page {size:A4 landscape;margin:12mm}
+@media print {
+	body {background:white;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+	.top,main.wrap {display:none}
+	#printPages {display:block}
+	#printPages article {break-after:page}
+	#printPages article:last-child {break-after:auto}
+	#printPages .heading {margin-bottom:16px}
+	.board {box-shadow:none}
+	.hero {min-height:98px;padding:12px 18px}
+	.hero h3 {font-size:22px;margin:3px 0}
+	.cell {font-size:14px;line-height:1.65}
+	.key {padding-top:12px}
+	.copy {margin:9px 0 14px}
+}
+</style>
+</head>
+<body>
+<header class="top">
+	<div class="wrap mast">
+		<div class="seal" aria-hidden="true">界</div>
+		<div class="intro"><p>无名杀　/　军争八人</p><h1>界限突破 · 技能对照</h1></div>
+		<div class="scope"><span><b>14</b> 名武将</span><i></i><span><b>18</b> 个界将版本</span><i></i>不含移动版</div>
+		<button class="print" type="button" aria-label="打印全表" title="打印全部 14 名武将，或另存为 PDF">
+			<svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6zM17 11.5h1"/></svg><span>打印全表</span>
+		</button>
+	</div>
+</header>
+<main class="wrap">
+	<aside aria-label="选择武将">
+		<div class="find">
+			<label class="search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.2"/><path d="m16 16 5 5"/></svg><input type="search" id="query" placeholder="搜索武将或技能" aria-label="按武将、势力、技能或编号搜索" autocomplete="off"></label>
+			<div class="filters">
+				<button id="all" aria-pressed="true">全部武将 <small>14</small></button>
+				<button id="ol" aria-pressed="false">含 OL 专属 <small>4</small></button>
+			</div>
+		</div>
+		<nav aria-label="武将列表" id="heroes"></nav>
+		<select id="picker" aria-label="选择武将"></select>
+	</aside>
+	<section id="content" aria-label="技能对照">
+		<div class="toolbar">
+			<div class="heading" id="heading" aria-live="polite"></div>
+			<div class="options">
+				<label class="switch"><input type="checkbox" id="highlight" checked><i></i>高亮差异</label>
+				<label class="switch"><input type="checkbox" id="only"><i></i>只看改动</label>
+				<div class="pager">
+					<button id="prev" aria-label="上一名武将" title="上一名武将（←）"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
+					<span id="counter"></span>
+					<button id="forward" aria-label="下一名武将" title="下一名武将（→）"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
+				</div>
+			</div>
+		</div>
+		<div id="comparison"></div>
+		<footer class="caption">
+			<span>按本地军八技能说明对照，未收录移动版。<span id="artNote" hidden>OL 界朱桓沿用普通朱桓立绘。</span></span>
+			<button id="next"></button>
+		</footer>
+	</section>
+	<div id="empty" hidden><p>没有匹配的武将或技能</p><button id="clear">清除筛选</button></div>
+</main>
+<div id="printPages"></div>
+<script>
+const roster = [
+	{
+		name: "曹丕", group: "魏", hp: 3,
+		versions: [["caopi","曹丕","神话再临·林"],["re_caopi","界曹丕","界限突破·林"]],
+		skills: [
+			{"name":"行殇","note":"其他角色阵亡时，界曹丕可以放弃收牌，改为回复 1 点体力。","texts":[["xingshang","当有角色死亡后，你可以{获得该角色的所有牌}。"],["rexingshang","当其他角色死亡后，你可以选择一项：{回复1点体力，或获得其所有牌}。"]]},
+			{"name":"放逐","note":"目标可以选择摸牌翻面，也可以弃牌并失去 1 点体力，避免翻面。","texts":[["fangzhu","当你受到伤害后，你可令一名其他角色{摸X张牌}（X为你已损失的体力值），然后该角色{将武将牌翻面}。"],["refangzhu","当你受到伤害后，你可以令一名其他角色{选择一项}：摸X张牌并将武将牌翻面，或{弃置X张牌并失去1点体力}。（X为你已损失的体力值）。"]]},
+			{"name":"颂威","note":"","texts":[["songwei","主公技，其他魏势力的角色的判定牌结果为黑色且生效后，其可以令你摸一张牌。"],["songwei","主公技，其他魏势力的角色的判定牌结果为黑色且生效后，其可以令你摸一张牌。"]]},
+		],
+	},
+	{
+		name: "曹叡", group: "魏", hp: 3,
+		versions: [["caorui","曹叡","一将成名2015"],["re_caorui","界曹叡","界限突破·将5"]],
+		skills: [
+			{"name":"恢拓","note":"","texts":[["huituo","当你受到伤害后，你可以令一名角色进行一次判定，若结果为红色，该角色回复1点体力；若结果为黑色，该角色摸X张牌（X为此次伤害的伤害点数）。"],["huituo","当你受到伤害后，你可以令一名角色进行一次判定，若结果为红色，该角色回复1点体力；若结果为黑色，该角色摸X张牌（X为此次伤害的伤害点数）。"]]},
+			{"name":"明鉴","note":"交牌后的两项加成保留。受赠者下回合首次造成伤害后，曹叡还能发动一次〖恢拓〗。","texts":[["mingjian","出牌阶段限一次。你可以将所有手牌交给一名其他角色，然后该角色于其下个回合的{手牌上限+1}，且{使用【杀】的次数上限+1}。"],["remingjian","出牌阶段限一次。你可以将所有手牌交给一名其他角色，然后该角色于其下个回合获得如下效果：1.手牌上限与使用【杀】的次数上限+1；2.{当该角色首次造成伤害后，你发动一次〖恢拓〗}。"]]},
+			{"name":"兴衰","note":"","texts":[["xingshuai","主公技，限定技，当你进入濒死状态时，其他魏势力角色可依次令你回复1点体力，然后这些角色依次受到1点伤害。"],["xingshuai","主公技，限定技，当你进入濒死状态时，其他魏势力角色可依次令你回复1点体力，然后这些角色依次受到1点伤害。"]]},
+		],
+	},
+	{
+		name: "张昭张纮", group: "吴", hp: 3,
+		versions: [["zhangzhang","张昭张纮","神话再临·山"],["ol_zhangzhang","界张昭张纮","界限突破·山"]],
+		skills: [
+			{"name":"直谏","note":"界版可以把自己装备区里的牌送出去，也能顶掉对方已有的同栏装备。","texts":[["zhijian","出牌阶段，你可以将{手牌中的}一张装备牌置于一名其他角色装备区里（{不得替换原装备}），然后摸一张牌。"],["olzhijian","出牌阶段，你可以将{一张装备牌}置于其他角色的装备区（{可替换原装备}），然后摸一张牌。"]]},
+			{"name":"固政","note":"从弃牌阶段结束改为每阶段限一次。要有同一名其他角色一次弃掉至少两张牌，余牌也可以不拿。","texts":[["guzheng","其他角色的{弃牌阶段结束时}，你可以令其获得本阶段内进入弃牌堆的牌中的一张，然后{你获得其余的牌}。"],["olguzheng","{每阶段限一次}。当其他角色的{至少两张牌因弃置而进入弃牌堆后}，你可以令其获得其中一张牌，然后你{可以获得剩余的牌}。"]]},
+		],
+	},
+	{
+		name: "袁绍", group: "群", hp: 4,
+		versions: [["re_yuanshao","袁绍","神话再临·火"],["ol_yuanshao","界袁绍","界限突破·火"]],
+		skills: [
+			{"name":"乱击","note":"使用【万箭齐发】时可以少选一个目标，能避开一名队友。","texts":[["luanji","出牌阶段，你可以将任意{两张相同花色的手牌}当做【万箭齐发】使用。"],["olluanji","你可以将两张花色相同的手牌当做【万箭齐发】使用。当你使用【万箭齐发】选择目标后，你{可以为此牌减少一个目标}。"]]},
+			{"name":"血裔","note":"改为开局按群势力人数计入标记，袁绍本人也算。每用一个标记换牌，手牌上限就少一点。","texts":[["xueyi","主公技，锁定技，场上每有一名{其他群雄角色存活}，你的{手牌上限便+2}。"],["olxueyi","主公技，锁定技。①{游戏开始时}，你获得{2X个“裔”标记}（X为场上群势力角色的数目）。②出牌阶段开始时，你可以{移去一个“裔”标记，然后摸一张牌}。③你的{手牌上限+Y}（Y为“裔”标记数）。"]]},
+		],
+	},
+	{
+		name: "曹植", group: "魏", hp: 3,
+		versions: [["caozhi","曹植","一将成名2011"],["dc_caozhi","界曹植","界限突破·将1"],["ol_caozhi","OL界曹植","OL专属·将1"]],
+		skills: [
+			{"name":"落英","note":"","texts":[["luoying","当其他角色的梅花牌因弃置或判定而进入弃牌堆后，你可以获得之。"],["reluoying","当其他角色的梅花牌因弃置或判定而进入弃牌堆后，你可以获得之。"],["reluoying","当其他角色的梅花牌因弃置或判定而进入弃牌堆后，你可以获得之。"]]},
+			{"name":"酒诗","note":"界曹植喝酒后能多出【杀】。OL 版背面朝上时，〖落英〗所得的牌无距离限制且不可响应，回合外收牌数达到体力上限还可翻面。","texts":[["jiushi","当你需要使用一张【酒】时，若你的武将牌正面朝上，则你可以将武将牌翻面并视为使用了一张【酒】；当你受到伤害后，若你的武将牌于{受到伤害时背面向上}，你可以翻面。"],["dcjiushi","①当你需要使用【酒】时，若你的武将牌正面向上，你可以翻面，视为使用一张【酒】。②当你受到伤害后，若你的武将牌于受到伤害时背面向上，你可以翻面。③{当你使用【酒】后，你使用【杀】的次数上限+1直到你的下个回合结束}。"],["oljiushi","①当你需要使用【酒】时，若你的武将牌正面向上，你可以翻面，视为使用一张【酒】。②当你受到伤害后，若你的武将牌于受到伤害时背面向上，或当你于{回合外累计因〖落英〗获取至少X张牌}（X为你的体力上限）后，若你的武将牌背面向上，你可以翻面。③若你的武将牌背面向上，你使用因〖落英〗获得的牌{无距离限制且不可被响应}。"]]},
+		],
+	},
+	{
+		name: "马谡", group: "蜀", hp: 3,
+		versions: [["xin_masu","马谡","一将成名2011"],["re_masu","界马谡","界限突破·将1"]],
+		skills: [
+			{"name":"散谣","note":"当前版可分别打体力最多和手牌最多的角色。界版只能打其他体力最多的角色，但能同时指定多人。","texts":[["olsanyao","出牌阶段{每项各限一次}，你可以弃置一张牌并指定一名{体力值或手牌数最多}(或之一)的角色，并对其造成1点伤害。"],["resanyao","{出牌阶段限一次}，你可以弃置{任意张牌}并指定{等量除你外体力值最多}(或之一)的其他角色。你对这些角色依次造成1点伤害。"]]},
+			{"name":"制蛮","note":"","texts":[["rezhiman","当你对一名其他角色造成伤害时，你可以防止此伤害，然后获得其区域内的一张牌。"],["rezhiman","当你对一名其他角色造成伤害时，你可以防止此伤害，然后获得其区域内的一张牌。"]]},
+		],
+	},
+	{
+		name: "曹冲", group: "魏", hp: 3,
+		versions: [["caochong","曹冲","一将成名2013"],["re_caochong","界曹冲","界限突破·将3"],["ol_caochong","OL界曹冲","OL专属·将3"]],
+		skills: [
+			{"name":"称象","note":"凑到 13 点，界版复原武将牌，OL 版下次多亮一张。OL 版还按伤害点数逐次发动。","texts":[["chengxiang","当你{受到伤害后}，你可以亮出牌堆顶的四张牌。然后获得其中任意数量点数之和不大于13的牌。"],["rechengxiang","当你受到伤害后，你可以亮出牌堆顶的四张牌。然后获得其中任意数量点数之和不大于13的牌。若你得到的牌{点数之和为13，你复原武将牌}。"],["olchengxiang","当你{受到1点伤害后}，你可以亮出牌堆顶的四张牌，然后获得其中任意张点数之和不大于13的牌；若获得的牌点数之和刚好为13，则你{下次发动此技能额外亮出一张牌}。"]]},
+			{"name":"仁心","note":"当前版和界版在伤害发生前保护 1 体力角色。OL 版等到对方濒死再救，能从负体力直接回到 1。","texts":[["renxin","当{体力值为1}的一名其他角色受到伤害时，你可以将武将牌翻面并弃置一张装备牌，然后{防止此伤害}。"],["renxin","当{体力值为1}的一名其他角色受到伤害时，你可以将武将牌翻面并弃置一张装备牌，然后{防止此伤害}。"],["olrenxin","当一名其他角色{进入濒死状态时}，你可以翻面并弃置一张装备牌，然后令该角色{回复体力至1点}。"]]},
+		],
+	},
+	{
+		name: "陈群", group: "魏", hp: 3,
+		versions: [["chenqun","陈群","一将成名2014"],["dc_chenqun","界陈群","界限突破·将4"]],
+		skills: [
+			{"name":"品第","note":"界版可以选择自己。指定受伤角色时，自身的连环状态会切换，已横置就会重置。","texts":[["pindi","出牌阶段，你可以弃置一张牌并选择{一名其他角色}（不能弃置相同类型牌且不能指定相同的角色），然后令其执行一项：摸X张牌；弃置X张牌（X为本回合此技能发动次数）。若其已受伤，{你横置}。"],["repindi","出牌阶段每名角色限一次。你可以弃置一张本阶段未以此法弃置过的类型的牌并选择{一名角色}，你选择一项：1.其摸X张牌；2.其弃置X张牌（X为你本回合此技能的发动次数）。然后若其已受伤，{你横置或重置}。"]]},
+			{"name":"法恩","note":"","texts":[["faen","当一名角色翻至正面或横置后，你可以令其摸一张牌。"],["dcfaen","一名角色翻至正面或横置后，你可令其摸一张牌。"]]},
+		],
+	},
+	{
+		name: "朱桓", group: "吴", hp: 4,
+		versions: [["zhuhuan","朱桓","一将成名2014"],["re_zhuhuan","界朱桓","界限突破·将4"],["ol_zhuhuan","OL界朱桓","OL专属·将4"]],
+		skills: [
+			{"name":"奋励","note":"界版手牌最多时可一起跳过判定和摸牌。OL 版保留单跳摸牌，全场都没有装备时也能跳过弃牌。","texts":[["fenli","若你的手牌数为全场最多，你可以{跳过摸牌阶段}；若你的体力值为全场最多，你可以跳过出牌阶段；若你的装备区里{有牌且数量为全场最多}，你可以跳过弃牌阶段。"],["refenli","若你的手牌数为全场最多，你可以{跳过判定阶段和摸牌阶段}；若你的体力值为全场最多，你可以跳过出牌阶段；若你的装备区里{有牌且数量为全场最多}，你可以跳过弃牌阶段。"],["ol_fenli","若你的手牌数/体力值/{装备区里的牌数为全场最大}，你可以跳过摸牌阶段/出牌阶段/弃牌阶段。"]]},
+			{"name":"平寇","note":"界版少选目标时可以随机拆掉其中一人的一件装备。OL 版每伤到一名不同的角色就摸一张。","texts":[["pingkou","回合结束时，你可以对{至多X名其他角色各造成1点伤害}（X为你本回合跳过的阶段数）。"],["repingkou","回合结束时，你可以对至多X名其他角色各造成1点伤害（X为你本回合跳过的阶段数）。若你选择的{角色数小于X}，则你可以令其中一名角色{随机弃置装备区里的一张牌}。"],["ol_pingkou","回合结束时，你可以对至多X名其他角色各造成1点伤害（X为你本回合跳过的阶段数）。你{每以此法造成1次伤害，摸一张牌}（每名角色限一次）。"]]},
+		],
+	},
+	{
+		name: "张松", group: "蜀", hp: 3,
+		versions: [["zhangsong","张松","一将成名2014"],["re_zhangsong","界张松","界限突破·将4"],["ol_zhangsong","OL界张松","OL专属·将4"]],
+		skills: [
+			{"name":"强识","note":"OL 版能先看对方的手牌，再选一张展示，更容易选中自己需要的类别。","texts":[["qiangzhi","出牌阶段开始时，你可以{展示一名其他角色的一张手牌}。若如此做，当你于此阶段内使用与此牌类别相同的牌时，你可以摸一张牌。"],["qiangzhi","出牌阶段开始时，你可以{展示一名其他角色的一张手牌}。若如此做，当你于此阶段内使用与此牌类别相同的牌时，你可以摸一张牌。"],["olqiangzhi","出牌阶段开始时，你可{观看并展示}一名其他角色的一张手牌，然后你本阶段使用此类别的牌后可摸一张牌。"]]},
+			{"name":"献图","note":"当前版给两张要击杀才不掉血。界版给两张只需造成伤害。OL 版可给一张或两张，伤害点数要达到给牌数。","texts":[["xiantu","一名其他角色的出牌阶段开始时，你可以{摸两张牌}，然后交给其两张牌。若如此做，此阶段结束时，若该角色{未于此阶段内杀死过角色}，则你失去1点体力。"],["rexiantu","其他角色的出牌阶段开始时，你可以{摸两张牌}，然后将两张牌交给该角色。然后此阶段结束时，若其于此阶段{没有造成过伤害}，你失去1点体力。"],["olxiantu","其他角色出牌阶段开始时，你可以摸{至多两张牌}然后交给其等量牌。此阶段结束时，若其{造成伤害小于你以此法交给其的牌数}，你失去1点体力。"]]},
+		],
+	},
+	{
+		name: "吴懿", group: "蜀", hp: 4,
+		versions: [["wuyi","吴懿","一将成名2014"],["re_wuyi","界吴懿","界限突破·将4"]],
+		skills: [
+			{"name":"奔袭","note":"第四项的摸牌时点提前了。当前版在伤害结算后摸牌，界版在伤害结算开始时就摸，即使随后伤害被防止也已拿到牌。","texts":[["olbenxi","锁定技。①当你于回合内使用牌时，你本回合计算与其他角色的距离-1。②当你于回合内使用指定唯一目标【杀】或普通锦囊牌时，若你至场上所有其他角色的距离均不大于1，则你选择至多两项：1.为此牌额外指定一个目标；2.令此牌无视防具；3.令此牌不可被抵消；4.此牌{造成伤害后，你摸一张牌}。"],["xinbenxi","锁定技，当你于回合内使用牌时，你本回合计算与其他角色的距离-1。你的回合内，若你至场上所有其他角色的距离均不大于1，则当你使用【杀】或普通锦囊牌选择唯一目标后，你选择至多两项：1.为此牌多指定一个目标；2.令此牌无视防具；3.令此牌不可被抵消；4.此牌{造成伤害时摸一张牌}。"]]},
+		],
+	},
+	{
+		name: "顾雍", group: "吴", hp: 3,
+		versions: [["guyong","顾雍","一将成名2014"],["re_guyong","界顾雍","界限突破·将4"]],
+		skills: [
+			{"name":"慎行","note":"界版每个出牌阶段第一次免费摸一张，第二次弃一摸一，第三次起才需要弃两张。","texts":[["shenxing","出牌阶段，你可以{弃置两张牌}，然后摸一张牌。"],["reshenxing","出牌阶段，你可以{弃置X张牌}（X为你本阶段内发动过此技能的次数且{至少为0，至多为2}），然后摸一张牌。"]]},
+			{"name":"秉壹","note":"从弃牌后改到结束阶段。界版同色时可把自己算入分牌名额，颜色和点数都相同还能额外摸牌。","texts":[["olbingyi","{每阶段限一次}。当你{因弃置而失去牌后}，你可以展示所有手牌。若这些牌的颜色均相同，则{你可以与至多X名其他角色}各摸一张牌（X为你的手牌数）。"],["rebingyi","{结束阶段}，你可展示所有手牌。若这些牌：颜色均相同，则你可以令{至多X名角色}各摸一张牌（X为你的手牌数）；{颜色点数均相同，则你摸一张牌}。"]]},
+		],
+	},
+	{
+		name: "钟繇", group: "魏", hp: 3,
+		versions: [["zhongyao","钟繇","一将成名2015"],["re_zhongyao","界钟繇","界限突破·将5"]],
+		skills: [
+			{"name":"活墨","note":"界版只计算〖活墨〗用过的牌名。先用了手里的【桃】，本回合仍能再用〖活墨〗转化一张【桃】。","texts":[["huomo","当你需要使用一张{本回合内未使用过的基本牌}时，你可以将一张黑色非基本牌置于牌堆顶，视为使用此基本牌。"],["rehuomo","{每种牌名每回合限一次}。当你需要使用一张基本牌时，你可以将一张黑色非基本牌置于牌堆顶，视为使用此基本牌。"]]},
+			{"name":"佐定","note":"","texts":[["zuoding","当其他角色于其出牌阶段内使用♠牌指定目标后，若本阶段内没有角色受到过伤害，则你可以令其中一名目标角色摸一张牌。"],["zuoding","当其他角色于其出牌阶段内使用♠牌指定目标后，若本阶段内没有角色受到过伤害，则你可以令其中一名目标角色摸一张牌。"]]},
+		],
+	},
+	{
+		name: "朱治", group: "吴", hp: 4,
+		versions: [["zhuzhi","朱治","一将成名2015"],["re_zhuzhi","界朱治","界限突破·将5"]],
+		skills: [
+			{"name":"安国","note":"你和目标合计完成摸牌、回血、用装备三项后，界版还能重铸任意张牌。","texts":[["xinanguo","出牌阶段限一次，你可以选择一名其他角色，若其手牌数为全场最少，其摸一张牌；体力值为全场最低，回复1点体力；装备区内牌数为全场最少，随机使用一张装备牌。然后若该角色有未执行的效果且{你满足条件，你执行之}。"],["reanguo","出牌阶段限一次。你可以选择一名其他角色，若其：手牌数为全场最少，其摸一张牌；体力值为全场最低，其回复1点体力；装备区内牌数为全场最少，其随机使用一张装备牌。然后若该角色有未执行的效果且你满足条件，你执行之。{若你与其执行了全部分支，你可以重铸任意张牌}。"]]},
+		],
+	},
+];
+
+const $ = id => document.getElementById(id);
+const titles = ["调整前", "界限突破", "OL 专属"];
+const art = id => (location.protocol === "file:" && !location.pathname.includes("/dist/") ? "../apps/core/" : "../") + "image/character/" + (id === "ol_zhuhuan" ? "zhuhuan" : id) + ".jpg";
+const slug = hero => hero.versions[0][0];
+const pad = n => String(n).padStart(2, "0");
+const byHash = () => roster.find(hero => slug(hero) === location.hash.slice(1));
+const fit = hero => [hero.group, ...hero.versions.flat(), ...hero.skills.flatMap(s => [s.name, ...s.texts.map(([id]) => id)])].join(" ").toLowerCase();
+const portrait = id => `<img src="${art(id)}" alt="">`;
+const printPages = $("printPages");
+let current = byHash() || roster[0], list = roster, ol = false;
+function heading(hero) {
+	return `<span class="faction" data-group="${hero.group}">${hero.group}</span><h2>${hero.name}</h2>
+		<span class="life"><svg viewBox="0 0 24 24"><path d="M12 21 3.7 12.8C-2 6.9 6 0 12 6.4c6-6.4 14 0.5 8.3 6.4Z"/></svg>${hero.hp} 体力</span>`;
+}
+function board(hero) {
+	const selected = ["caopi", "caorui", "zhangzhang"].includes(slug(hero)) ? 0 : 1;
+	const cards = hero.versions.map(([id, name, pack], i) =>
+		`<div class="hero" title="${pack} · ${id}" data-id="${id}">${portrait(id)}<small>${titles[i]}${i === selected ? " ✓ 已选" : ""}</small><h3>${name}</h3><code>${id}</code></div>`
+	).join("");
+	const skills = hero.skills.map(({name, note, texts}) => {
+		const equalText = texts.every(([, text]) => text === texts[0][1]);
+		const label = note || (equalText ? "技能描述相同" : "效果相同，措辞略有区别");
+		const copies = texts.map(([id, text], i) => {
+			const html = text.replace(/\{([^{}]+)\}/g, "<mark>$1</mark>");
+			return `<div class="cell" title="${titles[i]} · ${id}"><small>${titles[i]}</small>${html}</div>`;
+		}).join("");
+		return `<section class="skill${note ? "" : " same"}">
+			<div class="key"><h3>${name}</h3><p>${label}</p></div>
+			<div class="copy grid">${copies}</div>
+		</section>`;
+	}).join("");
+	return `<div class="board" style="--cols:${hero.versions.length}"><div class="banner grid">${cards}</div>${skills}</div>`;
+}
+function changeHero(hero, updateHash = true) {
+	if (!hero) return;
+	current = hero;
+	const index = list.indexOf(hero);
+	const single = list.length === 1;
+	$("picker").value = slug(hero);
+	for (const button of $("heroes").children) button.setAttribute("aria-current", String(button.value === slug(hero)));
+	const active = $("heroes").querySelector('[aria-current="true"]');
+	if (active && active.offsetWidth) {
+		const area = $("heroes").getBoundingClientRect(), box = active.getBoundingClientRect();
+		if (box.top < area.top) $("heroes").scrollTop += box.top - area.top - 6;
+		if (box.bottom > area.bottom) $("heroes").scrollTop += box.bottom - area.bottom + 6;
+	}
+	$("heading").innerHTML = heading(hero);
+	$("comparison").innerHTML = board(hero);
+	$("artNote").hidden = slug(hero) !== "zhuhuan";
+	$("counter").innerHTML = `<b>${pad(index + 1)}</b> / ${pad(list.length)}`;
+	$("prev").disabled = $("forward").disabled = single;
+	$("next").hidden = single;
+	$("next").textContent = "下一位　" + list[(index + 1) % list.length].name + "　→";
+	if (updateHash && location.hash.slice(1) !== slug(hero)) history.replaceState(null, "", "#" + slug(hero));
+}
+function filter() {
+	const terms = $("query").value.trim().toLowerCase().split(/\s+/);
+	list = roster.filter(hero => (!ol || hero.versions.length === 3) && terms.every(term => fit(hero).includes(term)));
+	$("all").setAttribute("aria-pressed", String(!ol));
+	$("ol").setAttribute("aria-pressed", String(ol));
+	$("empty").hidden = !!list.length;
+	$("content").hidden = $("picker").disabled = !list.length;
+	$("heroes").innerHTML = list.map(hero => `<button value="${slug(hero)}">
+		<span class="avatar">${portrait(slug(hero))}</span>
+		<span><strong>${hero.name}</strong><small>${hero.skills.map(s => s.name).join(" · ")}</small></span>
+		${hero.versions.length === 3 ? '<span class="ol">OL</span>' : ""}
+	</button>`).join("");
+	$("picker").innerHTML = list.map(hero => `<option value="${slug(hero)}">${hero.name}　${hero.skills.map(s => s.name).join(" · ")}${hero.versions.length === 3 ? "　· OL" : ""}</option>`).join("");
+	if (list.length) changeHero(list.includes(current) ? current : list[0], !!location.hash || list.length < roster.length);
+}
+function pick(hero) {
+	if (!hero) return;
+	changeHero(hero);
+	if (window.scrollY > 0) window.scrollTo(0, 0);
+}
+function step(offset) {
+	if (list.length > 1) pick(list[(list.indexOf(current) + list.length + offset) % list.length]);
+}
+function clearFilter() {
+	$("query").value = "";
+	ol = false;
+	filter();
+}
+$("heroes").onclick = event => {
+	const button = event.target.closest("button");
+	if (button) pick(list.find(hero => slug(hero) === button.value));
+};
+$("picker").onchange = () => pick(list.find(hero => slug(hero) === $("picker").value));
+$("all").onclick = () => { ol = false; filter(); };
+$("ol").onclick = () => { ol = true; filter(); };
+$("query").oninput = filter;
+$("query").onkeydown = event => {
+	if (event.key === "Enter" && list.length) {
+		$("query").blur();
+		pick(current);
+	}
+};
+$("clear").onclick = clearFilter;
+$("prev").onclick = () => step(-1);
+$("forward").onclick = $("next").onclick = () => step(1);
+document.addEventListener("keydown", event => {
+	if (event.altKey || event.ctrlKey || event.metaKey || event.target.matches("input, select")) return;
+	if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+		event.preventDefault();
+		step(event.key === "ArrowRight" ? 1 : -1);
+	}
+});
+window.addEventListener("hashchange", () => {
+	if (byHash()) {
+		current = byHash();
+		clearFilter();
+	}
+});
+function toggleDisplay() {
+	$("comparison").classList.toggle("plain", !$("highlight").checked);
+	$("comparison").classList.toggle("changes", $("only").checked);
+}
+$("highlight").onchange = $("only").onchange = toggleDisplay;
+function preparePrint() {
+	if (printPages.children.length) return;
+	printPages.innerHTML = roster.map(hero => `<article><div class="heading">${heading(hero)}</div>${board(hero)}</article>`).join("");
+}
+document.querySelector(".print").onclick = async () => {
+	preparePrint();
+	await Promise.allSettled(Array.from(printPages.querySelectorAll("img"), image => image.decode()));
+	window.print();
+};
+window.addEventListener("beforeprint", preparePrint);
+window.addEventListener("afterprint", () => printPages.replaceChildren());
+document.addEventListener("error", event => {
+	const image = event.target;
+	if (!(image instanceof HTMLImageElement)) return;
+	if (image.parentElement?.classList.contains("avatar")) image.parentElement.textContent = image.closest("button").querySelector("strong").textContent[0];
+	else image.remove();
+}, true);
+filter();
+toggleDisplay();
+</script>
+</body>
+</html>

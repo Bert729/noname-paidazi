@@ -279,7 +279,7 @@ async function handle(ws, d) {
 		send(ws, { type: "pile", left: match.frame.left, cards: match.frame.discards || [] });
 		return;
 	}
-	if (d.type === "act") {
+	if (d.type === "result") {
 		if (i >= 0) match?.action(n, d.ticket, d.index);
 		return;
 	}

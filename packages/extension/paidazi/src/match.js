@@ -15,7 +15,8 @@ export class Match {
 		const candidates = room.roster.map((_, i) => i).filter(i => !pinned?.role || (pinned.role === "zhu") === (i === pinned.seat - 1));
 		this.offset = take(this.format.id === "versus" ? [0, 2] : candidates);
 		this.drafting = true;
-		this.options = { ...options, speed: this.config.speed, bots: this.botSeats(), lock: pinned && { ...pinned, seat: this.seat(pinned.seat - 1) } };
+		const humans = this.roster.flatMap((s, i) => (s.bot ? [] : [i + 1]));
+		this.options = { ...options, humans, speed: this.config.speed, bots: this.botSeats(), lock: pinned && { ...pinned, seat: this.seat(pinned.seat - 1) } };
 		this.tickets = new Map();
 		this.blocked = new Map();
 		this.automatic = [];
@@ -25,7 +26,8 @@ export class Match {
 		this.events = [];
 		this.logs = [];
 		this.chats = [];
-		this.next = 0;
+		// 旧牌桌的迟到回复不能命中新一桌同一座位的第一项操作。
+		this.next = Date.now() * 1000;
 		this.chatTrace = [];
 		this.pendingTalk = [];
 		this.talkBusy = false;
@@ -294,7 +296,7 @@ export class Match {
 		let index;
 		if (!s.bot && !s.auto && (this.drafting || ((s.connected || this.format.id !== "identity") && d.moves.length > 1))) {
 			index = await new Promise(resolve => {
-				this.tickets.set(n, { seat: n, id: ++this.next, length: d.moves.length, resolve, offer: { event: v.event, preview: d.preview, moves: v.moves, prompt: v.prompt, skill: v.skill } });
+				this.tickets.set(n, { seat: n, id: ++this.next, length: d.moves.length, resolve, offer: { event: v.event, preview: d.preview, moves: v.moves, prompt: v.prompt, skill: v.skill, online: d.online, single: d.single } });
 				this.room.update();
 			});
 		}

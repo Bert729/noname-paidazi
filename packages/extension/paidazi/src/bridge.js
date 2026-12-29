@@ -2,7 +2,7 @@
 export default async function preload({ lib, game, get, ui, _status }) {
 	await (await import("/noname/init/browser.js")).default({ lib, game });
 	const send = window.paidazi,
-		{ table, pool, contest, lock, alternate, lordOnly: only, format, native, bots } = window.matchSetup;
+		{ table, pool, contest, lock, alternate, lordOnly: only, format, native, bots, humans = [] } = window.matchSetup;
 	const mode = format.id;
 	const automated = new Set(bots);
 	const position = p => (mode === "versus" ? (p.side ? "red" : "blue") : p.identity);
@@ -51,12 +51,10 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			gear: p.getCards("e").map(card),
 			delayed: p.getCards("j").map(c => ({ ...card(c), name: c.viewAs || c.name })),
 			judge: p.getCards("j").map(c => tr(c.viewAs || c)),
-			skills: p.name
-				? p
-						.getSkills()
-						.filter(s => lib.translate[s + "_info"] && (!lib.skill[s]?.charlotte || (mode === "doudizhu" && ["feiyang", "bahu"].includes(s))))
-						.map(id => skillText(id, p))
-				: [],
+			skillIds: p.name ? p.getSkills().filter(s => lib.translate[s + "_info"] && (!lib.skill[s]?.charlotte || (mode === "doudizhu" && ["feiyang", "bahu"].includes(s)))) : [],
+			get skills() {
+				return this.skillIds.map(id => skillText(id, p));
+			},
 			marks: Object.keys(p.marks || {})
 				.filter(k => lib.translate[k])
 				.map(k => {
@@ -232,10 +230,152 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			pending.at(-1).faces = e.cards.map(card);
 		} else if (kind === "phase") log(kind, e.player);
 	}
+	// 房间管重连和座位。原生 Client 只在隔离页内接触引擎对象，不能把 exec、父事件或技能快照转发给浏览器。
+	const sessions = new Map();
+	const selectionEvents = new Set(["chooseToUse", "chooseToRespond", "chooseCard", "chooseTarget", "chooseCardTarget", "chooseToDiscard", "chooseToGive", "chooseButton", "choosePlayerCard", "gainPlayerCard", "discardPlayerCard"]);
+	let direct, checked, previousNotMe;
+	function connectSeats() {
+		if (!humans.length) return;
+		lib.node ??= {};
+		lib.configOL = { mode, number: seats.length, choose_timeout: 86400 };
+		game.onlineroom = true;
+		game.createServer();
+		lib.hooks.checkEnd.push((event, result) => {
+			if (event === direct) checked = result;
+		});
+		for (const p of seats) {
+			if (!p.playerid) p.getId();
+			lib.playerOL[p.playerid] = p;
+			if (!humans.includes(seat(p))) continue;
+			const client = new lib.element.Client(
+				{
+					wsid: p.playerid,
+					send(wire) {
+						const [method, data, name] = JSON.parse(wire);
+						if (method === "exec" && direct?.player === p && direct.name === name) {
+							// 只接收本机 GameEvent.send 产生的请求，选择内容从原事件读取。
+							const event = direct;
+							// send 先写入连接再注册 player.wait()，必须等本次调用完成。
+							queueMicrotask(() => answerDirect(event, client).catch(reportError));
+						} else if (method === "paidaziChoice") {
+							deliver(p, client, JSON.parse(data));
+						}
+					},
+					close() {
+						client.closed = true;
+					},
+				},
+				true
+			);
+			client.inited = true;
+			lib.wsOL[client.id] = client;
+			sessions.set(p, client);
+		}
+	}
+	function reportError(error) {
+		// 让房主看到具体错误，避免界面永久停在“正在操作”。
+		window.reportError(error);
+	}
+	/** 原生 event.send / sendAsync 等待完整结果，卡牌、目标和技能对象只由房主重建。 */
+	async function answerDirect(event, client) {
+		if (event !== direct) return;
+		const { player, name, controls, choiceList } = event;
+		if (selectionEvents.has(name)) {
+			await selectOnline(event, client);
+			return;
+		}
+		const moves =
+			name === "chooseBool"
+				? [
+						{ kind: "ok", label: "确定" },
+						{ kind: "cancel", label: "取消" },
+					]
+				: controls.map((key, i) => ({ kind: "control", key, label: plain(choiceList?.[i]) || tr(key) }));
+		const prompt = [event.prompt, event.prompt2]
+			.filter(x => typeof x === "string")
+			.map(plain)
+			.join("　");
+		const index = await send({ type: "ask", ...state(), seat: seat(player), event: name, online: name, prompt, moves });
+		if (done || event !== direct) return;
+		const result = !moves[index] ? "ai" : name === "chooseBool" ? { bool: index === 0 } : { control: controls[index], index };
+		lib.message.server.result.call(client, result);
+	}
+	/** 保留整个选择事件的联机等待。每一步调用本体过滤器，直到确认、取消或交回原生 AI。 */
+	async function selectOnline(event, client) {
+		const p = event.player;
+		if (!steps.has(event)) steps.set(event, ++stamp);
+		checked = null;
+		game.check(event);
+		while (!done && direct === event && get.event() === event && _status.paused) {
+			const previous = event.result;
+			const { list, run, skip } = legal(event, p);
+			if (skip) {
+				skip();
+				lib.message.server.result.call(client, event.result);
+				return;
+			}
+			if (checked?.ok && checked.auto && (checked.autoConfirm || get.info(event.skill)?.direct)) {
+				ui.click.ok();
+				lib.message.server.result.call(client, event.result);
+				return;
+			}
+			if (!list.length) throw Error(event.name + " 未产生合法的联机选项");
+			const index = await send({ type: "ask", ...state(), seat: seat(p), online: event.name, ...offerFor(event, list) });
+			if (done || direct !== event || get.event() !== event || !_status.paused) return;
+			if (index === -1 && native) {
+				if (event.skill && !event.norestore) ui.click.cancel();
+				game.uncheck();
+				lib.message.server.result.call(client, "ai");
+				return;
+			}
+			const now = legal(event, p);
+			if (!run[index] || JSON.stringify(now.list[index]) !== JSON.stringify(list[index])) continue;
+			now.run[index]();
+			// resume 要等微任务才清除暂停标志。确定与取消已同步写入结果，不可再次点选。
+			if (event.result !== previous || !_status.paused) {
+				lib.message.server.result.call(client, event.result);
+				return;
+			}
+		}
+	}
+	// 选将可并行。复杂技能每一步由原引擎校验，只有相应座位能够完成自己的等待。
+	const pendingChoices = new Map();
+	async function deliver(p, client, data) {
+		const request = pendingChoices.get(p);
+		if (!request) return;
+		try {
+			const index = await send({ type: "ask", ...request.frame, ...data, online: "paidaziChoice" });
+			const event = get.event();
+			// 中间点选不是整个技能的结算结果，保留原事件正在处理的 result。
+			const { result, resultOL } = event;
+			lib.message.server.result.call(client, { index });
+			event.result = result;
+			event.resultOL = resultOL;
+		} catch (err) {
+			request.reject(err);
+		} finally {
+			pendingChoices.delete(p);
+		}
+	}
+	function requestChoice(p, offer) {
+		const frame = { ...state(), seat: seat(p) };
+		const client = sessions.get(p);
+		if (!client) return send({ type: "ask", ...frame, ...offer });
+		return new Promise((resolve, reject) => {
+			pendingChoices.set(p, { frame, reject });
+			p.wait(reply => {
+				resolve(reply.index);
+				return false;
+			});
+			// 带 name、suit 的选牌信息会被本体编码成虚拟牌，丢掉所在区域和位置。
+			client.send("paidaziChoice", JSON.stringify(offer));
+		});
+	}
 	async function draft() {
 		seats.push(...game.players);
 		if (seats.length !== format.size) throw Error(format.name + "的引擎座位不匹配，实际 " + seats.length);
 		lib.init.onfree();
+		connectSeats();
 		const idsOK = new Set(pool.filter(id => lib.character[id]));
 		if (idsOK.size !== pool.length)
 			throw Error(
@@ -259,12 +399,12 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				return { p, id, faction: lib.character[id].group === "shen" ? ["wei", "shu", "wu", "qun"].randomGet() : null };
 			}
 			const moves = options.map(candidate);
-			const index = await send({ type: "ask", ...state(), seat: seat(p), event: "chooseCharacter", prompt: "请选择武将", moves });
+			const index = await requestChoice(p, { event: "chooseCharacter", prompt: "请选择武将", moves });
 			const id = options[index] || options[0];
 			let faction;
 			if (lib.character[id].group === "shen") {
 				const groups = ["wei", "shu", "wu", "qun"];
-				const at = await send({ type: "ask", ...state(), seat: seat(p), event: "chooseControl", prompt: "选择势力", moves: groups.map(k => ({ kind: "control", key: k, label: tr(k) })) });
+				const at = await requestChoice(p, { event: "chooseControl", prompt: "选择势力", moves: groups.map(k => ({ kind: "control", key: k, label: tr(k) })) });
 				faction = groups[at] || "shu";
 			}
 			return { p, id, faction };
@@ -294,7 +434,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 					if (i === 2) break;
 					const preview = hands[i].flatMap(choices).map(candidate);
 					const moves = ["不叫", "叫地主"].map(label => ({ label, kind: "control", key: label }));
-					const index = await send({ type: "ask", ...state(), seat: seat(p), event: "bid", prompt: "是否叫地主？", preview, moves });
+					const index = await requestChoice(p, { event: "bid", prompt: "是否叫地主？", preview, moves });
 					log("bid", p, null, moves[index].label);
 					if (index === 1) break;
 				}
@@ -362,6 +502,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	// 隔离各座位的“不无懈”。本机原生按钮只有一份，直接点击会连带跳过其他真人。
 	const passed = new WeakMap();
 	function legal(e, p) {
+		const online = e === direct;
 		const list = [],
 			run = [];
 		const add = (move, fn) => {
@@ -394,13 +535,32 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const choice = (node, kind, key, label, info) => {
 			const selected = node.classList.contains("selected");
 			if (!node.classList.contains("selectable") && !selected) return;
-			add({ kind, key, label, selected, info }, () => node.click());
+			add({ kind, key, label, selected, info }, () => {
+				if (!online) return node.click();
+				if (kind === "button") {
+					// 本体 click.button 只处理本机玩家。联机回包已核验过按钮序号，保留拼点和五谷的真实 link。
+					if (selected) {
+						ui.selected.buttons.remove(node);
+						node.classList.remove("selected");
+						if (e.complexSelect) game.uncheck();
+					} else {
+						ui.selected.buttons.add(node);
+						node.classList.add("selected");
+					}
+					e.custom.add.button?.();
+					game.check(e);
+					return;
+				}
+				// 非本机座位的手牌不在窗口内。显式完成原生点击收尾，避免下一张牌被防连点吞掉。
+				ui.click[kind].call(node);
+				ui.click.window();
+			});
 		};
 		for (const zone of ["h", "e", "s"]) for (const [index, c] of p.getCards(zone).entries()) choice(c, "card", c.name, tr(c), { ...card(c), zone, index });
 		for (const t of seats) choice(t, "target", seat(t), seat(t) + "号 " + title(t.name));
-		const dialog = e.dialog?.buttons ? e.dialog : ui.dialog;
+		const dialog = e.dialog?.buttons ? e.dialog : online ? null : ui.dialog;
 		for (const [i, b] of (dialog?.buttons || []).entries()) {
-			if (!visible(b) || b.classList.contains("noclick")) continue;
+			if ((!online && !visible(b)) || b.classList.contains("noclick")) continue;
 			const hidden = b.matches(".infohidden,.blank,.blankButton,.cardback") || b.querySelector(".infohidden,.cardback");
 			// 别人的暗牌即使在 DOM 中持有真实 link，也只能透出显示内容和序号。
 			const label = hidden ? "暗牌 " + (i + 1) : plain(b.innerText) || (typeof b.link === "string" ? tr(b.link) : "") || "选项 " + (i + 1);
@@ -408,7 +568,19 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			const harvestIndex = dialog === harvest?.dialog ? harvest.cards.indexOf(b.link) : -1;
 			choice(b, "button", i, label, harvestIndex >= 0 ? { ...card(b.link), harvestIndex } : face ? card(b.link) : undefined);
 		}
-		for (const c of ui.controls) {
+		if (online) {
+			for (const panel of [ui.skills, ui.skills2, ui.skills3]) {
+				for (const key of panel?.skills || []) add({ kind: "skill", key, label: tr(key), info: skillText(key) }, () => ui.click.skill(key));
+			}
+			if (checked?.ok) add({ kind: "ok", key: "ok", label: "确定" }, () => ui.click.ok());
+			if (!e.forced && (e.type !== "phase" || e.skill) && get.noSelected()) add({ kind: "cancel", key: "cancel", label: "取消" }, () => ui.click.cancel());
+			if (e.type === "phase")
+				add({ kind: "end", key: "结束回合", label: "结束回合" }, () => {
+					if (e.skill) ui.click.cancel();
+					ui.click.cancel();
+				});
+		}
+		for (const c of online ? [] : ui.controls) {
 			if (!visible(c) || c === ui.tempnowuxie || (c.classList.contains("stayleft") && c !== e.endButton)) continue;
 			for (const item of c.children) {
 				if (!visible(item) || item.classList.contains("exclude") || item.link == null) continue;
@@ -435,8 +607,30 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		}
 		return { list, run };
 	}
+	function offerFor(e, list) {
+		const caption = typeof e.prompt === "string" ? e.prompt : e.type === "phase" ? "出牌阶段" : e.dialog?.querySelector?.(".caption")?.innerText;
+		const prompts = { chooseToDiscard: "请选择要弃置的牌", chooseToGive: "请选择要交出的牌", chooseCard: "请选择牌", chooseButton: "请选择一项", chooseToRespond: "请打出牌", chooseToUse: "请使用牌", chooseTarget: "请选择目标", chooseCardTarget: "请选择牌和目标" };
+		let text = plain(caption) || prompts[e.name] || tr(e.name);
+		if (!caption && ["chooseToDiscard", "chooseCard", "chooseToGive"].includes(e.name) && Array.isArray(e.selectCard)) {
+			const [min, max] = e.selectCard;
+			const count = min === max ? min : max === Infinity || max < 0 ? "至少" + min : min + "至" + max;
+			text += "（已选" + list.filter(m => m.kind === "card" && m.selected).length + "张，需" + count + "张）";
+		}
+		const prompt = [text, typeof e.prompt2 === "string" ? plain(e.prompt2) : "", ...(Array.isArray(e.choiceList) ? e.choiceList.map(plain) : [])].filter(Boolean).join("　");
+		// 单选可用客户端本体的选择框。复合技能必须按服务器每一步的过滤结果更新。
+		let single;
+		if (e === direct && !e.skill && !e.deadTarget && !e.includeOut && !list.some(m => m.selected)) {
+			for (const kind of ["button", "target", "card"]) {
+				if (!list.some(m => m.kind === kind) || !list.every(m => m.kind === kind || m.kind === "cancel")) continue;
+				if (kind === "card" && list.some(m => m.kind === kind && !["h", "e"].includes(m.info.zone))) continue;
+				const range = { button: e.selectButton, target: e.selectTarget, card: e.selectCard }[kind];
+				if (Array.isArray(range) && range[0] === 1 && range[1] === 1) single = kind;
+			}
+		}
+		return { event: e.name, id: steps.get(e), phase: e.type === "phase", skill: tr(e.skill), prompt, moves: list, single };
+	}
 	async function tick() {
-		if (done || busy || !seats.length || !_status.paused || _status.over) return;
+		if (done || busy || direct || !seats.length || !_status.paused || _status.over) return;
 		const e = _status.event,
 			p = e?.player;
 		if (!seat(p)) return;
@@ -456,9 +650,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		lastWait = 0;
 		try {
 			if (!steps.has(e)) steps.set(e, ++stamp);
-			const caption = typeof e.prompt === "string" ? e.prompt : e.type === "phase" ? "出牌阶段" : e.dialog?.querySelector?.(".caption")?.innerText;
-			const prompt = [plain(caption) || tr(e.name), typeof e.prompt2 === "string" ? plain(e.prompt2) : "", ...(Array.isArray(e.choiceList) ? e.choiceList.map(plain) : [])].filter(Boolean).join("　");
-			const index = await send({ type: "ask", ...state(), seat: seat(p), event: e.name, id: steps.get(e), phase: e.type === "phase", skill: tr(e.skill), prompt, moves: list });
+			const index = await requestChoice(p, offerFor(e, list));
 			if (done || e !== _status.event || !_status.paused) return;
 			if (index === -1 && native) {
 				if (!_status.auto) ui.click.auto("forced");
@@ -522,6 +714,11 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		for (const key of names)
 			if (/^(choose|discardPlayerCard|gainPlayerCard)/.test(key))
 				game.globalEventHandlers.pushHandler(key, (e, { state: stage }) => {
+					if (stage === "end" && direct === e) {
+						delete e.player.ws;
+						game.notMe = previousNotMe;
+						direct = null;
+					}
 					if (stage !== "begin" || !seat(e.player)) return;
 					if (automated.has(seat(e.player))) {
 						// 留给无名杀的非本机分支处理，避免把决策拆成一串模拟点击。
@@ -529,13 +726,22 @@ export default async function preload({ lib, game, get, ui, _status }) {
 						return;
 					}
 					if (native && _status.auto) ui.click.auto("forced");
+					const useOnline = selectionEvents.has(key) || ((key === "chooseBool" || key === "chooseControl") && !e.dialog && !e.createDialog && !e.sortcard && !e.arrangeSkill && !e.frequentSkill && !e.hsskill);
+					if (sessions.has(e.player) && !direct && useOnline && !e.custom?.replace?.confirm) {
+						if (e.step !== 0) return;
+						direct = e;
+						e.player.ws = sessions.get(e.player);
+						previousNotMe = game.notMe;
+						game.notMe = true;
+						return;
+					}
 					if (e.player !== game.me) game.swapControl(e.player);
 				});
 		lib.onover.push(() => {
 			done = true;
 			send({ type: "over", ...state(true) });
 		});
-		setInterval(() => tick().catch(err => console.error(err.stack)), 20);
+		setInterval(() => tick().catch(reportError), 20);
 		setInterval(() => {
 			if (!done && !busy && pending.length && seats.length === format.size) send({ type: "sync", ...state() });
 		}, 300);

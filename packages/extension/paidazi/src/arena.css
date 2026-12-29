@@ -376,14 +376,14 @@ body {
 #arena #control > .control.removing {
 	display: none;
 }
-#arena #control .control > [data-choice] {
+#arena #control .control > div {
 	padding: 0 15px;
 	min-width: 48px;
 	min-height: 40px;
 	line-height: 40px;
 	box-sizing: border-box;
 }
-#arena #control .control > [data-choice] + [data-choice] {
+#arena #control .control > div + div {
 	margin-left: 14px;
 }
 #arena #control .control > [data-action="passTrick"] {
@@ -403,7 +403,7 @@ body {
 	color: #ffbfaa;
 }
 @media (max-width: 1050px) {
-	#arena #control .control > [data-choice] {
+	#arena #control .control > div {
 		padding-inline: 9px;
 	}
 	#window #system > div > [data-pd-command] {

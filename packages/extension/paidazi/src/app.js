@@ -133,6 +133,7 @@ function connect() {
 	if (client && $("#connect-status")) $("#connect-status").textContent = "正在连接房主…";
 	ws = new WebSocket(dest);
 	const socket = ws;
+	let firstState = true;
 	if (client)
 		reconnectTimer = setTimeout(() => {
 			if (socket === ws) socket.close();
@@ -165,6 +166,12 @@ function connect() {
 			pop("<h2>恢复 " + (d.index + 1) + ' 号位</h2><p>请只发给原座位好友。用当前邀请链接打开「恢复座位」，输入以下一次性恢复码，5 分钟内有效。</p><input aria-label="座位恢复码" readonly id="seatCode" value="' + esc(d.code) + '">');
 			$("#seatCode").select();
 		} else if (d.type === "state") {
+			if (firstState) {
+				// 断开瞬间的回复可能尚未到达房主。让原生循环重新打开房主仍在等待的询问。
+				locked = false;
+				sendFrame({ type: "reconnect" });
+				firstState = false;
+			}
 			if (d.editor) edit = d.editor;
 			if (d.game?.ticket !== state.game?.ticket) locked = false;
 			state = d;
@@ -292,6 +299,7 @@ window.addEventListener("message", e => {
 			if (document.activeElement !== $("#text")) frame.focus();
 			break;
 		case "act":
+		case "result":
 			if (d.ticket === state.game?.ticket) act(d.index);
 			break;
 		case "command":
@@ -556,6 +564,7 @@ function render() {
 		return;
 	}
 	if (g.error) {
+		resetBoard();
 		main.innerHTML = `<div class="panel"><h2>引擎遇到问题</h2><p>${esc(typeof g.error === "string" ? g.error : "请等待房主处理")}</p></div>`;
 		return;
 	}
@@ -794,10 +803,10 @@ function pool() {
 	renderList();
 }
 function act(index) {
-	if (!state.game?.ticket || locked) return;
+	if (!state.game?.ticket || locked || ws.readyState !== WebSocket.OPEN) return;
 	if (main.dataset.ticket !== String(state.game.ticket)) return;
 	locked = true;
-	send("act", { index, ticket: state.game.ticket });
+	send(state.version?.startsWith("pd2-") ? "act" : "result", { index, ticket: state.game.ticket });
 }
 function command(type, i) {
 	const d = state,

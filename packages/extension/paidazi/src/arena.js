@@ -1,4 +1,4 @@
-// 访客和房主都只渲染各自能看到的牌面。结算、过滤和合法操作由房主的唯一引擎负责。
+// 房主和好友使用同一套原生联机循环。只加载本机安装的模式、卡包和武将包。
 import { lib, game, ui, get, _status } from "/noname.js";
 import { boot } from "/noname/init/index.js";
 import "/_virtual/index.js";
@@ -12,22 +12,8 @@ const cardNodes = [],
 const player = n => players[(n - layoutSeat + players.length) % players.length];
 const names = ["flower", "egg", "wine", "shoe"];
 const bySeat = node => Number(node?.closest?.("[data-pd-seat]")?.dataset.pdSeat);
-function hero(id, meta, label, skills = []) {
-	if (!id) return;
-	const ids = skills.map((info, i) => {
-		const key = "pd_" + id + "_" + i;
-		const [name, ...desc] = info.split(" · ");
-		lib.translate[key] = clean(name);
-		lib.translate[key + "_info"] = clean(desc.join(" · "));
-		lib.skill[key] ??= {};
-		return key;
-	});
-	lib.translate[id] = clean(meta.short || label);
-	lib.character[id] = get.convertedCharacter({ sex: meta.sex || "male", group: meta.group || "qun", hp: meta.max || meta.hp || 4, skills: ids, img: "image/character/" + id + (/^(bert|tao)_/.test(id) ? ".svg" : ".jpg") });
-	return ids;
-}
-function makeCard(c, parent) {
-	const card = ui.create.card(parent, "noclick", true);
+function makeCard(c, parent, playable = false) {
+	const card = playable ? ui.create.card(parent) : ui.create.card(parent, "noclick", true);
 	card.init([c.suit || "none", c.point ?? 0, c.name, c.nature || undefined]);
 	card.title = [c.label, lib.translate[c.name + "_info"]].filter(Boolean).map(clean).join("\n");
 	return card;
@@ -38,7 +24,7 @@ function area(p, node, cards, isEquip) {
 	node.pdCards = stamp;
 	node.replaceChildren();
 	for (const c of cards) {
-		const el = makeCard(c);
+		const el = makeCard(c, undefined, isEquip);
 		if (isEquip) p.$equip(el);
 		else {
 			node.appendChild(el);
@@ -54,18 +40,19 @@ function displayPlayer(data) {
 	const guess = p.dataset.pdSeat === String(data.n) && !p.identityShown ? p.node.identity.dataset.color : null;
 	p.dataset.pdSeat = String(data.n);
 	p.playerid = "seat" + data.n;
+	lib.playerOL[p.playerid] = p;
 	p.nickname = s.name;
 	p.node.nameol.textContent = data.n + " · " + s.name + (s.auto ? "（托管）" : "");
 	p.node.nameol.title = p.node.nameol.textContent;
 	p.node.nameol.classList.add("pd-name");
 	if (data.hero) {
 		if (data.hero !== p.name || p.pdSkills !== data.skills.join("|")) {
-			const ids = hero(data.hero, data, data.name, data.skills);
+			if (!lib.character[data.hero]) throw Error("本机缺少武将 " + data.name + "，请同步好友端");
 			if (data.hero !== p.name) {
 				if (p.name) p.uninit();
 				p.init(data.hero, false);
 			}
-			p.skills = ids;
+			p.skills = (data.skillIds || lib.character[data.hero].skills).filter(id => lib.skill[id]);
 			p.pdSkills = data.skills.join("|");
 		}
 		p.group = data.group || p.group;
@@ -117,7 +104,7 @@ function hand(g) {
 	ui.handcards2.replaceChildren();
 	cardNodes.length = 0;
 	for (const c of data) {
-		const node = makeCard(c, ui.handcards1);
+		const node = makeCard(c, ui.handcards1, true);
 		if (c.yuezhen) {
 			node.addGaintag("钺镇");
 			node.title += "\n钺镇：不计入手牌上限且无次数限制";
@@ -153,27 +140,23 @@ function clearOffers() {
 function controlsFor(items) {
 	if (!items.length) return;
 	// 保留原生按钮的排布、点击和防连点。结算只在房主执行，回调只提交当前选项。
-	const submit = (_, node) => {
-		if (node?.dataset.ticket === String(currentTicket)) notify("act", { index: Number(node.dataset.choice), ticket: currentTicket });
-	};
+	const submit = (_, node) => selectNode(node);
 	let panel;
 	if (items.every(([m]) => m.kind === "ok" || m.kind === "cancel")) {
 		items.sort(([a], [b]) => Number(b.kind === "ok") - Number(a.kind === "ok"));
 		ui.create.confirm(items.map(([m]) => (m.kind === "ok" ? "o" : "c")).join(""), submit);
 		panel = ui.confirm;
+	} else if (items[0][0].kind === "skill") {
+		ui.create.skills(items.map(([m]) => m.key));
+		panel = ui.skills;
+		panel.custom = submit;
 	} else {
 		const labels = items.map(([m, i]) => {
 			const id = "pd_action_" + i;
 			lib.translate[id] = clean(m.label);
 			return id;
 		});
-		if (items[0][0].kind === "skill") {
-			ui.create.skills(labels);
-			panel = ui.skills;
-			// 本机没有运行出牌事件，房主发来的操作单决定技能栏何时可见。
-			panel.style.display = "";
-			panel.custom = submit;
-		} else panel = ui.create.control(...labels, submit);
+		panel = ui.create.control(...labels, submit);
 	}
 	controls.push(panel);
 	items.forEach(([move, i], j) => {
@@ -187,7 +170,6 @@ function controlsFor(items) {
 }
 function draft(items, g) {
 	ui.arena.classList.add("choose-character");
-	for (const [m] of items) hero(m.key, m.profile, m.label, m.info.split(" / "));
 	const preview = g.event === "bid";
 	const dialog = ui.create.dialog(preview ? "是否叫地主？　·　悬停或点击武将看技能" : "选择武将　·　" + state.format.roles[g.role], [items.map(([m]) => m.key), "character"]);
 	dialog.classList.add("pd-draft");
@@ -248,20 +230,8 @@ function showHarvest(g) {
 		}
 	}
 }
-function choices(g) {
-	if (currentTicket === g.ticket) return;
-	clearOffers();
-	currentTicket = g.ticket;
-	if (!currentTicket) return;
+function showChoices(g) {
 	const items = g.moves.map((m, i) => [m, i]);
-	if (g.event === "chooseCharacter") {
-		draft(items, g);
-		return;
-	}
-	if (g.event === "bid") {
-		const candidates = g.preview.map((m, i) => [m, i]);
-		draft(candidates, g);
-	}
 	// 和房主枚举牌的顺序一致。原生装备栏还包含隐藏的空槽和已废除的栏位。
 	const equipped = game.me.getCards("e");
 	const generic = [],
@@ -288,19 +258,130 @@ function choices(g) {
 		if (m.kind === "button" || m.kind === "move" || m.kind === "card") generic.push([m, i]);
 		else (m.kind === "skill" ? skills : other).push([m, i]);
 	}
-	if (generic.length) {
-		const faces = generic.every(([m]) => m.info?.name && lib.card[m.info.name]);
-		const options = faces ? generic.map(([m]) => makeCard(m.info)) : [generic.map(([m]) => clean(m.label)), "textbutton"];
-		activeDialog = ui.create.dialog(clean(g.prompt || "请选择"), options);
-		activeDialog.classList.add("pd-options");
-		activeDialog.buttons.forEach((node, i) => action(node, ...generic[i]));
-	}
+	if (generic.length) optionDialog(g, generic);
 	controlsFor(skills);
 	controlsFor(other.filter(([m]) => !["ok", "cancel", "passTrick"].includes(m.kind)));
 	controlsFor(other.filter(([m]) => m.kind === "ok" || m.kind === "cancel"));
 	controlsFor(other.filter(([m]) => m.kind === "passTrick"));
 	ui.updatehl();
 	ui.updatec();
+}
+function optionDialog(g, items) {
+	const faces = items.every(([m]) => m.info?.name && lib.card[m.info.name]);
+	const options = faces ? items.map(([m]) => makeCard(m.info)) : [items.map(([m]) => clean(m.label)), "textbutton"];
+	activeDialog = ui.create.dialog(clean(g.prompt || "请选择"), options);
+	activeDialog.classList.add("pd-options");
+	activeDialog.buttons.forEach((node, i) => action(node, ...items[i]));
+	return activeDialog;
+}
+let activeChoice;
+function selectNode(node) {
+	if (node?.dataset.ticket !== String(currentTicket) || !offered.has(node)) return;
+	activeChoice?.resolve?.(Number(node.dataset.choice));
+}
+// 原生联机循环只取子事件的 result。收到换座、托管或结算通知时，退出旧询问且不发回复。
+function cancelChoice() {
+	const previous = activeChoice;
+	activeChoice = null;
+	if (previous?.resolve) previous.resolve(-1);
+	else if (previous?.child && get.event() === previous.child && _status.paused) ui.click.cancel();
+	clearOffers();
+}
+async function playChoice(event, g, choice) {
+	const { moves, ticket } = g;
+	let index;
+	if (g.event === "chooseCharacter") {
+		draft(
+			moves.map((m, i) => [m, i]),
+			g
+		);
+		choice.child = game.me.chooseButton({ dialog: activeDialog, forced: true, selectButton: 1 });
+		const { links } = await choice.child.forResult();
+		index = moves.findIndex(m => m.key === links?.[0]);
+	} else if (g.online === "chooseBool") {
+		choice.child = game.me.chooseBool({ prompt: clean(g.prompt || "是否发动？") });
+		const { bool } = await choice.child.forResult();
+		index = moves.findIndex(m => m.kind === (bool ? "ok" : "cancel"));
+	} else if (g.single === "button") {
+		const items = moves.map((m, i) => [m, i]).filter(([m]) => m.kind === "button");
+		const harvest = bounty && items.every(([m]) => m.info?.harvestIndex != null);
+		const dialog = harvest ? bounty.dialog : optionDialog(g, items);
+		if (harvest) for (const [m, i] of items) action(dialog.buttons[m.info.harvestIndex], m, i);
+		const cancel = moves.findIndex(m => m.kind === "cancel");
+		choice.child = game.me.chooseButton({ dialog, forced: cancel < 0, selectButton: 1, filterButton: button => offered.has(button) });
+		if (harvest) choice.child.closeDialog = false;
+		const result = await choice.child.forResult();
+		index = result.bool ? Number(result.buttons[0].dataset.choice) : cancel;
+	} else if (g.single === "card" || g.single === "target") {
+		const cancel = moves.findIndex(m => m.kind === "cancel");
+		const equipped = game.me.getCards("e");
+		const nodes = new Map();
+		for (const [i, m] of moves.entries()) {
+			if (m.kind !== g.single) continue;
+			const node = m.kind === "target" ? player(m.key) : (m.info.zone === "e" ? equipped : cardNodes)[m.info.index];
+			nodes.set(node, i);
+			action(node, m, i);
+		}
+		const options = { forced: cancel < 0, prompt: clean(g.prompt) };
+		choice.child = g.single === "card" ? game.me.chooseCard({ ...options, position: "he", selectCard: 1, filterCard: node => nodes.has(node) }) : game.me.chooseTarget({ ...options, selectTarget: 1, filterTarget: (card, source, target) => nodes.has(target) });
+		const result = await choice.child.forResult();
+		index = result.bool ? nodes.get(g.single === "card" ? result.cards[0] : result.targets[0]) : cancel;
+	} else if ((g.event === "chooseControl" || g.event === "bid") && moves.every(m => m.kind === "control")) {
+		if (g.event === "bid")
+			draft(
+				g.preview.map((m, i) => [m, i]),
+				g
+			);
+		const labels = moves.map((m, i) => {
+			const id = "pd_control_" + i;
+			lib.translate[id] = clean(m.label);
+			return id;
+		});
+		choice.child = game.me.chooseControl({ controls: labels, prompt: g.event === "bid" ? undefined : clean(g.prompt) });
+		const result = await choice.child.forResult();
+		index = labels.indexOf(result.control);
+	} else {
+		// 复合技能的可选牌、目标和按钮随上一步改变。只替换选中回调，交给原生节点处理点击。
+		Object.assign(event.custom.replace, { card: selectNode, target: selectNode, button: selectNode });
+		index = await new Promise(resolve => {
+			choice.resolve = resolve;
+			showChoices(g);
+		});
+	}
+	if (activeChoice !== choice) return;
+	if (moves[index]) event.result = { ticket, index };
+	else {
+		// 本地取消了必选窗口，房主仍在等待该座位。退出子事件后重新展示同一询问。
+		currentTicket = undefined;
+		choices(g);
+	}
+}
+function choices(g) {
+	if (currentTicket === g.ticket) return;
+	cancelChoice();
+	currentTicket = g.ticket;
+	if (!currentTicket) return;
+	const choice = (activeChoice = {});
+	function queue() {
+		if (choice !== activeChoice) return;
+		if (!_status.paused || get.event()?.name !== "game") {
+			setTimeout(queue, 10);
+			return;
+		}
+		const next = game.createEvent("paidaziChoice", false);
+		next.player = game.me;
+		next.setContent(async (event, trigger, player) => {
+			if (choice !== activeChoice) return;
+			try {
+				await playChoice(event, g, choice);
+			} catch (error) {
+				console.error(error);
+				notify("problem", { text: String(error) });
+			}
+		});
+		game.resume();
+	}
+	queue();
 }
 function system() {
 	const key = JSON.stringify([state.buttons, state.watch]);
@@ -519,8 +600,10 @@ function render(data) {
 		clearDuel();
 		clearHarvest();
 		layoutSeat = focus;
+		game.onlineID = "seat" + focus;
+		lib.configOL.mode = data.format.id;
 		currentTicket = undefined;
-		clearOffers();
+		cancelChoice();
 		for (const el of bubbles.values()) el.remove();
 		bubbles.clear();
 	}
@@ -541,7 +624,7 @@ function render(data) {
 	events(g);
 	settleCards(g);
 }
-function sendChoice(event) {
+function inspectPlayer(event) {
 	// 标记身份优先于目标点选。交给原生菜单改徽标，不上报给牌局。
 	const badge = event.target.closest(".player[data-pd-seat] > .identity");
 	if (badge) {
@@ -555,13 +638,8 @@ function sendChoice(event) {
 		notify("inspect", { ticket: currentTicket, index: Number(preview.dataset.preview) });
 		return;
 	}
-	const node = event.target.closest("[data-choice]");
-	if (node) {
-		if (node.closest("#control")) return;
-		event.stopImmediatePropagation();
-		event.preventDefault();
-		notify("act", { index: Number(node.dataset.choice), ticket: Number(node.dataset.ticket) });
-	} else if (event.target.closest(".player") && !event.target.closest(".dialog")) {
+	if (event.target.closest("[data-choice]")) return;
+	if (event.target.closest(".player") && !event.target.closest(".dialog")) {
 		event.stopImmediatePropagation();
 		const n = bySeat(event.target);
 		if (n) notify("detail", { i: n - 1 });
@@ -617,8 +695,21 @@ function setup() {
 	lib.config.link_style2 = "chain";
 	lib.config.jiu_effect = true;
 	lib.config.animation = true;
-	const size = Number(location.hash.slice(1));
-	game.prepareArena([2, 3, 4, 8].includes(size) ? size : 8);
+	game.online = true;
+	game.ws = {
+		send(wire) {
+			const [method, result] = JSON.parse(wire);
+			if (method !== "result" || !currentTicket || result?.ticket !== currentTicket || !Number.isInteger(result.index)) return;
+			notify("result", { ticket: currentTicket, index: result.index });
+		},
+	};
+	lib.configOL = { mode: lib.config.mode, number: size };
+	lib.playerOL = {};
+	lib.cardOL = {};
+	lib.vcardOL = {};
+	ui.create.players(size);
+	ui.create.me();
+	game.finishCards();
 	players = game.players.slice();
 	// 对局设置交给外层房间，跳过不适用的本地武将包菜单。
 	ui.create.menu = () => {};
@@ -642,7 +733,7 @@ function setup() {
 	statusLine = ui.create.div(".pd-status", ui.arena);
 	skillLine = ui.create.div(".pd-skill", ui.arena);
 	phaseLine = ui.create.div(".pd-phase", ui.window);
-	window.addEventListener("click", sendChoice, true);
+	window.addEventListener("click", inspectPlayer, true);
 	window.addEventListener(
 		"contextmenu",
 		e => {
@@ -658,6 +749,10 @@ function setup() {
 	);
 	window.addEventListener("message", e => {
 		if (e.source !== parent || e.origin !== location.origin) return;
+		if (e.data.type === "reconnect") {
+			cancelChoice();
+			currentTicket = undefined;
+		}
 		if (e.data.type === "state") {
 			const first = !state;
 			try {
@@ -677,15 +772,22 @@ function setup() {
 	});
 	notify("ready");
 }
-lib.configprefix = "pd_native_";
+const size = [2, 3, 4, 8].includes(Number(location.hash.slice(1))) ? Number(location.hash.slice(1)) : 8;
+const mode = { 2: "single", 3: "doudizhu", 4: "versus", 8: "identity" }[size];
+lib.configprefix = "pd_online_" + mode + "_";
+lib.onprepare.push(() => {
+	lib.config.mode = mode;
+	lib.config.mode_config[mode] = { ...lib.config.mode_config.global, ...lib.config.mode_config[mode] };
+});
 // 原生客户端的 10 秒重置提示在远程载入时会遮住仍可操作的房间。
 lib.init.reset = () => notify("slow");
 game.checkFile = (file, cb) => cb(-1);
 game.getFileList = (path, cb) => cb([], []);
 lib.arenaReady.push(() => {
 	lib.config.version = lib.version;
-	lib.init.start = async () => {
+	lib.init.start = async (event, trigger, player) => {
 		setup();
+		await game.createEvent("game", false).setContent(lib.init.startOnline);
 	};
 });
 boot().catch(error => {

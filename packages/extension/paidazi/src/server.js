@@ -11,6 +11,7 @@ import { Match } from "./match.js";
 import { personas } from "./mind.js";
 import { formats, root, dist, heroes, reference, lordOnly, checkPool, browserPath } from "./engine.js";
 import { catalog, portraitFile } from "./roster.js";
+import { matchesPreviousPool, poolVersion } from "../../../../apps/core/noname/init/poolUpdate.js";
 import { settings, defaults } from "./models.js";
 import { version } from "./protocol.js";
 import { serveArena } from "./arena-assets.js";
@@ -41,6 +42,11 @@ const sockets = new Set(),
 function migratePool(ids) {
 	return [...new Set(ids.map(id => (!saved.taoPackSeen && id === "ol_lingtong" ? "xin_lingtong" : id)))].filter(id => Object.hasOwn(heroes, id));
 }
+function currentPool() {
+	if (!saved.pool) return reference.slice();
+	const ids = migratePool([...saved.pool, ...(saved.taoPackSeen ? [] : reference.filter(id => id.startsWith("tao_")))]);
+	return matchesPreviousPool(ids, reference, saved.poolVersion ?? 1) ? reference.slice() : ids;
+}
 const room = {
 	config: settings(saved.config || defaults),
 	key: process.env.DEEPSEEK_API_KEY || "",
@@ -49,7 +55,7 @@ const room = {
 	presets: (saved.presets || []).map(p => ({ ...p, ids: migratePool(p.ids) })),
 	profiles: saved.profiles || [],
 	people: (saved.people || personas).map(({ name, style, risk, talk }) => ({ name, style, risk, talk })),
-	pool: saved.pool ? migratePool([...saved.pool, ...(saved.taoPackSeen ? [] : reference.filter(id => id.startsWith("tao_")))]) : reference.slice(),
+	pool: currentPool(),
 	contest: saved.contest === true,
 	roster: [],
 	format: formats.identity,
@@ -65,7 +71,7 @@ const room = {
 	match: null,
 	save() {
 		const { config, memory, totals, presets, people, pool, contest, profiles } = this;
-		writeFileSync(file + ".tmp", JSON.stringify({ config, memory, totals, presets, people, pool, contest, profiles, taoPackSeen: true }), { mode: 0o600 });
+		writeFileSync(file + ".tmp", JSON.stringify({ config, memory, totals, presets, people, pool, contest, profiles, taoPackSeen: true, poolVersion }), { mode: 0o600 });
 		renameSync(file + ".tmp", file);
 	},
 	update() {

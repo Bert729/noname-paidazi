@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { extname, resolve, sep } from "node:path";
 import { catalog, characters } from "./roster.js";
+import { poolVersion } from "../../../../apps/core/noname/init/poolUpdate.js";
 
 // 每种模式的第一项为默认入口，空字符串表示纯真人桌。
 export const formats = {
@@ -57,7 +58,7 @@ export async function launchEngine(options, receive, error, progress = () => {})
 		config.characters = characters;
 		// 取将类技能也要遵循房主选择，不能在隔离引擎里再次套用默认名单。
 		const selected = new Set(options.pool);
-		config.localEditablePools = true;
+		config.localEditablePools = poolVersion;
 		config[options.format.id + "_banned"] = Object.keys(heroes).filter(id => !selected.has(id));
 		// 隔离页不打开单机录像菜单，未初始化其录像索引。复盘由房间统一记录。
 		Object.assign(config, { video: "0", show_splash: "off", new_tutorial: true, mode: options.format.id, extensions: [], extension_auto_import: false, auto_confirm: true, auto_skill: false, auto_mark_identity: false, animation: false, game_speed: "vvfast", duration: 10, background_audio: false, background_speak: false, background_music: "music_off", touchscreen: false, show_auto: false, auto_choose: true, confirm_exit: false });

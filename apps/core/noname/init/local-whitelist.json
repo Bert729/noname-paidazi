@@ -28,9 +28,8 @@
 	},
 	"风火林山": {
 		"张昭张纮": "zhangzhang",
-		"袁绍": "re_yuanshao",
-		"曹仁（OL）": "caoren",
-		"荀彧": "xunyu"
+		"界袁绍": "ol_yuanshao",
+		"曹仁（OL）": "caoren"
 	},
 	"阴雷": {
 		"王平": "wangping",
@@ -58,10 +57,10 @@
 		"界徐晃（OL）": "ol_xuhuang"
 	},
 	"将1&2": {
-		"曹植": "caozhi",
+		"界曹植": "dc_caozhi",
 		"陈宫（界OL）": "re_chengong",
 		"法正（界十）": "re_fazheng",
-		"马谡（OL）": "xin_masu",
+		"界马谡": "re_masu",
 		"步练师（界M）": "re_bulianshi",
 		"荀攸（界十）": "re_xunyou",
 		"韩当（界十）": "xin_handang",
@@ -69,22 +68,21 @@
 	},
 	"将3": {
 		"刘封": "liufeng",
-		"曹冲": "caochong",
-		"李儒": "xin_liru",
+		"界曹冲": "re_caochong",
 		"关平（界十）": "re_guanping",
 		"朱然（界十）": "re_zhuran"
 	},
 	"将4": {
-		"陈群（OL=十）": "chenqun",
-		"朱桓": "zhuhuan",
-		"张松": "zhangsong",
-		"吴懿（OL）": "wuyi",
+		"界陈群": "dc_chenqun",
+		"界朱桓": "re_zhuhuan",
+		"界张松": "re_zhangsong",
+		"界吴懿": "re_wuyi",
 		"沮授（界十）": "re_jushou",
-		"顾雍（OL）": "guyong"
+		"界顾雍": "re_guyong"
 	},
 	"将5": {
-		"钟繇": "zhongyao",
-		"朱治（OL=十）": "zhuzhi",
+		"界钟繇": "re_zhongyao",
+		"界朱治": "re_zhuzhi",
 		"郭图逢纪（界十）": "re_guotufengji",
 		"公孙渊（界十）": "re_gongsunyuan",
 		"刘谌（界十）": "re_liuchen",
@@ -147,8 +145,57 @@
 		"郭淮": "tao_guohuai",
 		"吕据": "tao_lvju"
 	},
+	"界限突破": {
+		"界荀彧": "ol_xunyu",
+		"界刘封": "re_liufeng",
+		"界简雍": "re_jianyong"
+	},
+	"OL·璀璨星河": {
+		"曹羲": "caoxi",
+		"王瓘": "wangguan",
+		"戏志才": "xizhicai",
+		"孙弘": "sunhong",
+		"屈晃": "quhuang",
+		"赵俨（OL）": "zhaoyǎn",
+		"孟达（OL）": "ol_mengda",
+		"SP孟获（OL）": "sp_menghuo",
+		"曹爽": "caoshuang"
+	},
+	"OL·文德武备": {
+		"卫瓘": "weiguan",
+		"晋宣公主": "xuangongzhu",
+		"晋杜预": "duyu",
+		"晋司马昭": "jin_simazhao",
+		"晋司马师": "jin_simashi",
+		"钟琰": "zhongyan"
+	},
+	"OL·门阀士族": {
+		"族荀谌": "clan_xunchen",
+		"族钟毓": "clan_zhongyu",
+		"族杨彪": "clan_yangbiao",
+		"族杨赐": "clan_yangci",
+		"族王允": "clan_wangyun"
+	},
+	"新杀·群英荟萃": {
+		"淳于琼（新杀）": "re_chunyuqiong",
+		"赵统赵广": "dc_zhaotongzhaoguang",
+		"邓芝（新杀）": "re_dengzhi"
+	},
+	"新杀·限定专属": {
+		"曹髦（新杀）": "caomao",
+		"桓范": "huanfan"
+	},
+	"移动版": {
+		"张翼（移动版）": "zhangyì",
+		"界钟会（移动版）": "re_zhonghui",
+		"界李儒（移动版）": "re_liru"
+	},
+	"江山如故": {
+		"起刘备": "jsrg_liubei",
+		"转马超": "jsrg_machao",
+		"合赵云": "jsrg_zhaoyun"
+	},
 	"同名替换": {
-		"刘备（标）": "liubei",
 		"陆逊（标）": "luxun",
 		"魏姜维（OL）": "sp_jiangwei",
 		"群赵云（冲阵）": "sp_zhaoyun"

@@ -7,6 +7,7 @@ import { gzip, brotliCompress, constants } from "node:zlib";
 import { build } from "esbuild";
 import { dist, heroes } from "./engine.js";
 import { catalog, characters, portraitFile } from "./roster.js";
+import { poolVersion } from "../../../../apps/core/noname/init/poolUpdate.js";
 
 const compress = promisify(gzip);
 const brotli = promisify(brotliCompress);
@@ -58,7 +59,7 @@ const config = JSON.parse(readFileSync(join(dist, "game/config.json"), "utf8"));
 // 客户端加载与主机相同的武将和跨包技能，选将范围只由房主下发。
 const modes = { identity: "身份", versus: "对抗", doudizhu: "斗地主", single: "单挑" };
 // 访客只渲染房主下发的可选项，不能用本机默认禁将覆盖它们。
-config.localEditablePools = true;
+config.localEditablePools = poolVersion;
 for (const mode of Object.keys(modes)) config[mode + "_banned"] = [];
 export const onlinePacks = [...characters.map(name => "/character/" + name + ".js"), ...Object.keys(modes).map(name => "/mode/" + name + ".js")];
 // 部分武将直接引用同名国战版本的立绘。

@@ -129,6 +129,8 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 	const reserve=active.filter(r=>r.source==="常备主").length, subs=active.filter(r=>r.source==="同名替换").length;
 	const count=key=>key==="禁将"?banned.length:active.length;
 	const label=t=>typeof t==="number"?"T"+t:t;
+	const grades=desc.map((_,i)=>label(i/2));
+	if(active.some(r=>r.tier==="待评级"))grades.push("待评级");
 	const describe=t=>desc[t*2]||["新版本","已启用，暂未评定强度。","#286554"];
 	const byId=id=>rows.find(r=>r.id===id);
 	let tab="将池",grade="全部",expanded=new Set(),shown=[];
@@ -147,7 +149,6 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 		re_bulianshi:"原表点名界 M，使用移动版安恤、追忆。",
 		sp_jiangwei:"随界姜维出现，可以切换为魏势力的 SP 姜维。",
 		sp_zhaoyun:"随界赵云出现，可以切换为群势力的冲阵版赵云。",
-		liubei:"随界刘备出现，可从界刘备切换。",
 		luxun:"随界陆逊出现，可从界陆逊切换。"
 	};
 	function detail(content){$("body").innerHTML=content;$("detail").showModal()}
@@ -171,7 +172,7 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 		const matches=rows.filter(r=>terms.every(q=>r.key.includes(q)));
 		const groups=matches.filter(r=>r.active===(tab!=="禁将")&&(!$("pack").value||$("pack").value===(r.active?r.source:r.pack))&&(!$("country").value||$("country").value===r.faction)&&(!$("scope").value||$("scope").value===r.scope));
 		const keyOf=r=>tab==="将池"?r.source:tab==="禁将"?r.pack:label(r.tier);
-		const keys=tab==="梯度"?[...desc.map((_,i)=>label(i/2)),"待评级"]:[...new Set(groups.map(keyOf))];
+		const keys=tab==="梯度"?grades:[...new Set(groups.map(keyOf))];
 		const buckets=keys.map(k=>[k,groups.filter(r=>keyOf(r)===k)]);
 		if(!buckets.some(([k,v])=>k===grade&&v.length))grade="全部";
 		$("grades").hidden=tab!=="梯度";
@@ -205,7 +206,7 @@ footer{padding:20px 0 32px;font-size:12px;color:var(--muted);border-top:1px soli
 	for(const id of ["search","pack","country","scope"])$(id).oninput=()=>{expanded.clear();render()};
 	$("detail").querySelector("button").onclick=()=>$("detail").close();
 	$("detail").onclick=e=>{if(e.target===$("detail"))$("detail").close()};
-	$("method").onclick=()=>detail('<h2>比赛将池规则</h2><p>按第六届蒸蒸日上杯身份面杀赛基础版逐个核对编号。OL 代表 Online，十代表十周年，M 代表移动版，等号表示两端技能一致。本地将池用普通岑昏替代界岑昏，凌统使用十周年界版本。Bert 包的谋关羽、谋赵云与涛包五将均为独立常规将。</p><p><b>标准身份</b>　主公从 10 名常备主里抽 4 名，另抽 6 名常规将。曹丕、孙亮仅主公可选，其他未选的常备主回到选将池。反贼 7 框，忠臣 8 框，内奸 9 框。</p><p><b>同名替换</b>　标刘备、标陆逊、魏姜维、冲阵赵云分别随同名界将出现。点击武将的切换按钮选择版本。</p><p><b>梯度</b>　按本将池内八人局首轮影响、团队资源、输出与生存能力主观评定。同档按原图顺序排列，评分不改变 AI。实际可用范围还取决于启用的武将包与手动禁将。</p><p>部分名称对照参考 <a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/29">曹仁</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/26">界黄忠</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/598">凌操</a>、<a target="_blank" rel="noopener" href="https://wiki.biligame.com/sgsol/SP%E8%A2%81%E6%9C%AF">雷包袁术</a>。</p>');
+	$("method").onclick=()=>detail('<h2>比赛将池规则</h2><p>按第六届蒸蒸日上杯身份面杀赛基础版逐个核对编号。OL 代表 Online，十代表十周年，M 代表移动版，等号表示两端技能一致。本地将池用普通岑昏替代界岑昏，凌统使用十周年界版本。Bert 包的谋关羽、谋赵云与涛包五将均为独立常规将。</p><p><b>标准身份</b>　主公从 10 名常备主里抽 4 名，另抽 6 名常规将。曹丕、孙亮仅主公可选，其他未选的常备主回到选将池。反贼 7 框，忠臣 8 框，内奸 9 框。</p><p><b>同名替换</b>　标陆逊、魏姜维、冲阵赵云分别随同名界将出现。点击武将的切换按钮选择版本。</p><p><b>梯度</b>　按本将池内八人局首轮影响、团队资源、输出与生存能力主观评定。同档按原图顺序排列，评分不改变 AI。实际可用范围还取决于启用的武将包与手动禁将。</p><p>部分名称对照参考 <a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/29">曹仁</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/26">界黄忠</a>、<a target="_blank" rel="noopener" href="https://www.sanguosha.com/hero/598">凌操</a>、<a target="_blank" rel="noopener" href="https://wiki.biligame.com/sgsol/SP%E8%A2%81%E6%9C%AF">雷包袁术</a>。</p>');
 	$("export").onclick=()=>{
 		const records=[["原表名称","分组","梯度或禁因","游戏名","势力","武将包","系列","技能","类型","编号","说明"],...shown.map(r=>[r.original,r.source,label(r.tier),r.name,r.faction,r.pack,r.sub,r.skills,r.scope,r.id,versions[r.id]||r.note])];
 		const csv=records.map(record=>record.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(",")).join("\r\n");

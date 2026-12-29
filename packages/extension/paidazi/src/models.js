@@ -29,11 +29,11 @@ export function settings(data) {
 	return clean;
 }
 export function projection(frame, n) {
-	const { board, turn, round, left, seat, event, moves, prompt, id, phase, skill } = frame;
+	const { board, turn, round, left, seat, event, moves, prompt, id, phase, skill, previewPlan } = frame;
 	const current = { board, turn, round, left, seat: n, role: frame.private[n - 1].role, hand: frame.private[n - 1].hand };
 	if (frame.private[n - 1].muniu?.length) current.muniu = frame.private[n - 1].muniu;
 	if (frame.private[n - 1].hiddenHero) current.hiddenHero = frame.private[n - 1].hiddenHero;
-	if (frame.type === "ask" && n === seat) Object.assign(current, { event, moves, prompt, id, phase, skill });
+	if (frame.type === "ask" && n === seat) Object.assign(current, { event, moves, prompt, id, phase, skill, previewPlan });
 	return current;
 }
 const clamp = (s, len) => (typeof s === "string" ? s.trim().slice(0, len) : "");
@@ -115,11 +115,24 @@ function fastInput(m, v, input) {
 		recentClicks: input.recentClicks,
 		cancelledSkills: v.cancelledSkills,
 		cancelledCards: v.cancelledCards,
+		// 身份分布只依据这个座位的记忆。公开阵亡与推测分列，避免把高概率当成翻牌。
+		strategy:
+			v.board.length === 8 && input.self.lord === 1
+				? {
+						estimates: guesses(m, v),
+						visible: v.board.map(p => [p.n, p.dead, p.role, p.hp, p.max, p.judge]),
+						situation: v.board.map(p => ({ n: p.n, name: p.short, linked: p.linked, turned: p.turned, count: p.count, equip: p.equip, skills: p.skillIds })),
+						preview: v.previewPlan,
+						phase: v.phase,
+						hero: v.board[v.seat - 1].hero,
+						facts: input.conversation?.facts,
+					}
+				: undefined,
 		repeated: v.repeated,
 		self: input.self,
 		effect: input.effect,
 		namedActions: v.moves.some(x => x.kind === "target") || undefined,
-		options: input.options.map(({ index, kind, label, info, profile }) => ({ index, kind, label, info: kind === "card" ? info?.zone : info, profile })),
+		options: input.options.map(({ index, kind, label, info, profile, selected, key }) => ({ index, kind, label, info: kind === "card" ? info?.zone : info, profile, selected: selected || undefined, key: (kind === "target" || kind === "button") && Number.isInteger(key) ? key : undefined })),
 		task: input.effect ? "你是" + input.self.seat + "号" + input.self.hero + "，" + input.self.role + "。" + input.self.objective + "根据胜利目标，选择对谁使用" + input.selected[0] + "？" : undefined,
 	};
 }
@@ -272,6 +285,7 @@ export class Models {
 			else book(bound, cap, true);
 			if (result.choices?.[0]?.finish_reason === "length") throw Error("模型输出被截断");
 			const answer = JSON.parse(text);
+			if (!chat && fast && ["evidence12", "evidence13"].includes(result.model)) decision.source = "决策层";
 			if (controller?.signal.aborted || this.abort.signal.aborted) return;
 			if (chat) decision.purpose = clamp(answer?.purpose, 70);
 			if (routing) return v.eligible.includes(answer?.speaker) ? answer.speaker : 0;
@@ -431,6 +445,7 @@ export class Models {
 			entry.kinds = v.moves.map(x => x.kind);
 			entry.selected = v.moves.flatMap((x, i) => (x.selected ? [i] : []));
 			if (engineIndices) entry.engineIndices = engineIndices;
+			if (v.previewPlan?.aims) entry.aims = v.previewPlan.aims;
 			if (v.cancelledCards) entry.cancelledCards = v.cancelledCards;
 			if (v.skill) entry.skill = v.skill;
 		}

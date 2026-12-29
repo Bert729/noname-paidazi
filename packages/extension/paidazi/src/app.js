@@ -357,7 +357,7 @@ function observerEntry(t, g) {
 		.join("");
 	const title = (t.card ? t.card + " → " : "") + (t.selected?.includes(t.index) ? "撤销 " : "") + t.action;
 	const fallback = t.fallback === "预算保护，转本地" ? "预计超过本局预算，未发出请求" : t.fallback;
-	const sourceName = source === 0 ? (t.model || "模型") + (t.bundled ? " · 随出牌指定" : t.ms ? " · " + Number(t.ms) + " ms" : "") : source === 1 ? "回退到本地" : "本地规则";
+	const sourceName = source === 0 ? (t.source || t.model || "模型") + (t.bundled ? " · 随出牌指定" : t.ms ? " · " + Number(t.ms) + " ms" : "") : source === 1 ? "回退到本地" : "本地规则";
 	const candidates = t.options
 		?.map((label, i) => {
 			const text = i + "　" + (t.selected?.includes(i) ? "撤销 " : "") + esc(label);

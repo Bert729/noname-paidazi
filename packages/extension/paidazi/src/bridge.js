@@ -806,7 +806,56 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				if (Array.isArray(range) && range[0] === 1 && range[1] === 1) single = kind;
 			}
 		}
-		return { event: e.name, id: steps.get(e), phase: e.type === "phase", skill: tr(e.skill), prompt, moves: list, single };
+		const offer = { event: e.name, id: steps.get(e), phase: e.type === "phase", skill: tr(e.skill), prompt, moves: list, single };
+		if (!native && mode === "identity" && e.player && !automated.has(seat(e.player))) {
+			const p = e.player;
+			// 仁德选完基本牌后必须指定目标。在仍可取消的这一步用本体的距离与次数规则预览。
+			if (e.name === "chooseButton" && e.getParent()?.name === "rerende") {
+				const attacks = {};
+				for (const m of list) {
+					if (m.kind !== "button") continue;
+					const link = e.dialog?.buttons?.[m.key]?.link;
+					if (!Array.isArray(link) || link[2] !== "sha") continue;
+					const virtual = new lib.element.VCard({ name: link[2], nature: link[3], isCard: true });
+					attacks[m.key] = game.filterPlayer(t => p.canUse(virtual, t, null, true)).map(seat);
+				}
+				offer.previewPlan = { skill: "rerende", attacks };
+			} else if (e.type === "wuxie" && e.info_map) {
+				// 反无懈的响应对象是上一张无懈，判断收益仍要回到原锦囊、本次结算座位和当前生效方向。
+				const map = e.info_map;
+				const root = map._source || map;
+				if (root.target && !root.multitargets && root.card && (map.state === 1 || map.state === -1)) {
+					offer.previewPlan = {
+						counter: { card: root.card.viewAs || root.card.name, from: seat(root.player), to: seat(root.target), judge: !!root.isJudge, respondingTo: seat(map.player), state: map.state },
+					};
+				}
+			} else if (e.type === "phase" && e.name === "chooseToUse") {
+				offer.previewPlan = {
+					damage: p.getHistory("sourceDamage").reduce((sum, ev) => sum + ev.num, 0),
+					hits: seats.map(t => t.getHistory("damage").length),
+				};
+				// 真人也可能在本次询问中切换到千问。预览只查当前座位可用的实体牌，点选后仍以引擎实际菜单为准。
+				if (!e.skill && !list.some(m => m.selected)) {
+					for (const move of list) {
+						if (move.kind !== "card" || !["sha", "juedou", "huogong", "guohe", "shunshou", "lebu", "bingliang", "tiesuo", "nanman", "wanjian"].includes(move.key)) continue;
+						const c = p.getCards(move.info.zone)[move.info.index];
+						if (c?.name !== move.key || get.name(c, p) !== move.key) continue;
+						offer.previewPlan ??= {};
+						offer.previewPlan.aims ??= {};
+						offer.previewPlan.aims[move.label] = game.filterPlayer(t => p.canUse(c, t, null, e)).map(seat);
+					}
+				}
+				if (p.hasSkill("rerende")) offer.previewPlan = { ...offer.previewPlan, given: Math.min(2, p.countMark("rerende")), recipients: p.getStorage("rerende_targeted").map(seat).filter(Boolean) };
+				if (e.skill === "longhun" || e.skill === "relonghun" || e.skill === "xinlonghun" || list.some(m => m.kind === "skill" && ["longhun", "relonghun", "xinlonghun"].includes(m.key))) {
+					const virtual = new lib.element.VCard({ name: "sha", nature: "fire", isCard: true });
+					offer.previewPlan = { ...offer.previewPlan, fire: game.filterPlayer(t => p.canUse(virtual, t, null, true)).map(seat) };
+				}
+			} else if (["chooseTarget", "chooseCard", "chooseToGive"].includes(e.name)) {
+				const owner = e.getParent()?.name;
+				if (["mizhao", "xinwangxi", "kaikang", "fangzhu", "refangzhu", "chooseToCompare"].includes(owner)) offer.previewPlan = { skill: owner };
+			}
+		}
+		return offer;
 	}
 	async function tick() {
 		if (done || busy || direct || !seats.length || !_status.paused || _status.over) return;

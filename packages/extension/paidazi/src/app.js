@@ -623,6 +623,7 @@ function describe(e) {
 		t = e.targets?.length ? " → " + e.targets.map((n, i) => n + "号" + (e.addedTargets?.[i] ? " 指向 " + e.addedTargets[i] + "号" : "")).join("、") : e.to ? " → " + e.to + " 号" : "";
 	if (e.played?.name === "jiedao" && e.addedTargets?.[0]) return a + " 使用 " + e.text + "，令" + e.to + "号对" + e.addedTargets[0] + "号出杀";
 	if (e.kind === "draw") return a + (e.text ? " " + e.text + "，" : " ") + "摸了 " + e.amount + " 张牌";
+	if (e.kind === "useSkill" && e.awaken) return a + " 觉醒【" + e.text + "】";
 	if (e.kind === "skillTarget") return a + "【" + e.text + "】" + t;
 	if (e.kind === "judge" && typeof e.success === "boolean") return a + " 判定 " + e.text + (e.success ? " · 生效" : " · 失效");
 	if (e.kind === "loseHp") return a + " 失去了 " + e.amount + " 点体力";

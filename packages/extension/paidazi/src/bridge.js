@@ -33,13 +33,33 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	const hand = p => p.getCards("h").map(c => (c.hasGaintag("tao_yuezhen") ? { ...card(c), yuezhen: true } : card(c)));
 	// 木牛牌只发给持有者，保留特殊区原序号，避免与其他技能的特殊牌错位。
 	const muniu = p => p.getCards("s").flatMap((c, index) => (c.hasGaintag("muniu") ? [{ ...card(c), index }] : []));
+	// 限定技也调用 awakenSkill。只记录已明置武将实际完成的觉醒，重置后可以再次提示。
+	const awakened = new WeakMap();
+	function collectAwakenings() {
+		for (const p of seats) {
+			if (!p.name || p.name === "unknown" || !p.awakenedSkills.length) {
+				awakened.delete(p);
+				continue;
+			}
+			const previous = awakened.get(p) || [];
+			const skills = p.awakenedSkills.filter(id => lib.skill[id]?.juexingji && lib.translate[id]);
+			awakened.set(p, skills);
+			for (const id of skills) {
+				if (previous.includes(id)) continue;
+				log("useSkill", p, null, tr(id));
+				pending.at(-1).awaken = true;
+			}
+		}
+	}
 	function board(final = false) {
+		collectAwakenings();
 		return seats.map(p => ({
 			n: seat(p),
 			hero: p.name || "",
 			name: p.name ? title(p.name) : "",
 			group: p.group,
 			groupName: p.name && p.name !== "unknown" ? groupName(p.group) : "",
+			awakened: awakened.get(p) || [],
 			sex: p.sex,
 			short: p.name ? tr(p.name) : "",
 			armor: p.hujia || 0,
@@ -69,7 +89,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 						return lib.skill[k].marktext + " " + cards.length + (cards.length ? "（" + cards.map(tr).join("、") + "）" : "");
 					}
 					return tr(k) + " " + (p.countMark(k) || "");
-				}),
+				})
+				.concat((awakened.get(p) || []).map(id => "已觉醒【" + tr(id) + "】")),
 		}));
 	}
 	let phase = "";
@@ -338,13 +359,16 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			// 主动技由 useSkill 直接输出动画，触发技和主动调用 logSkill 的技能另有事件。
 			if (kind === "useSkill" && (info.direct || info.log === false)) return;
 			if (kind === "logSkillBegin" && e.log_event?.name === "useSkill" && e.log_event.skill === e.skill && !info.direct && info.log !== false) return;
-			const owner = e.log_event || e;
-			const targets = e.targets?.length ? e.targets : e.target ? [e.target] : [];
-			log("useSkill", e.player, targets[0], tr(e.skill));
-			const entry = pending.at(-1);
-			entry.targets = targets.map(seat).filter(Boolean);
-			announcedSkills.set(owner, { skill: e.skill, from: entry.from, targets: entry.targets });
-			if (entry.targets.some(n => n !== entry.from)) setDirection(owner, entry);
+			// 发动日志早于技能结算，觉醒统一在状态变化后记录，避免战报重复计数。
+			if (!info.juexingji) {
+				const owner = e.log_event || e;
+				const targets = e.targets?.length ? e.targets : e.target ? [e.target] : [];
+				log("useSkill", e.player, targets[0], tr(e.skill));
+				const entry = pending.at(-1);
+				entry.targets = targets.map(seat).filter(Boolean);
+				announcedSkills.set(owner, { skill: e.skill, from: entry.from, targets: entry.targets });
+				if (entry.targets.some(n => n !== entry.from)) setDirection(owner, entry);
+			}
 		} else if ((kind === "showCards" || kind === "discard") && e.cards?.length && !e.blank && e.visible !== false) {
 			const visible = e.cards.filter(c => !e.hiddencards?.includes(c) && !e.hiddenCards?.includes(c));
 			if (!visible.length) return;
@@ -915,6 +939,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		setInterval(() => tick().catch(reportError), 20);
 		setInterval(() => {
 			if (done || busy || seats.length !== format.size) return;
+			collectAwakenings();
 			// 放弃火攻时可能没有新的出牌或伤害日志，仍需通知所有座位撤下亮牌。
 			if (pending.length || [...shownDialogs.keys()].some(dialog => !ui.dialogs.includes(dialog))) send({ type: "sync", ...state() });
 		}, 300);

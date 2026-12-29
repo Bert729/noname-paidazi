@@ -358,7 +358,8 @@ body {
 }
 #arena .pd-skill,
 #arena .pd-direction,
-#arena .pd-judgment {
+#arena .pd-judgment,
+#arena .pd-awaken {
 	position: relative;
 	padding: 6px 16px;
 	border-radius: 8px;
@@ -406,6 +407,14 @@ body {
 }
 #arena .pd-judgment[data-effect="false"] {
 	color: #ffb4a1;
+}
+#arena .pd-awaken {
+	background: linear-gradient(90deg, #49220ef2, #883716f5, #49220ef2);
+	border: 1px solid #f2ca78;
+	box-shadow: 0 0 14px #f1a63773;
+	color: #fff0ba;
+	font-size: 22px;
+	font-weight: bold;
 }
 #arena .pd-skill:empty,
 #arena .pd-direction:empty,

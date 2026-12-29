@@ -78,6 +78,7 @@ function displayPlayer(data) {
 			p.pdSkills = data.skills.join("|");
 		}
 		p.group = data.group || p.group;
+		p.awakenedSkills = data.awakened || [];
 		p.node.name.dataset.nature = get.groupnature(p.group);
 		p.hp = data.hp;
 		p.maxHp = data.max;
@@ -704,7 +705,7 @@ function events(g) {
 			p.popup("阵亡");
 			skillNotice({ ...e, to: 0, text: e.to ? "被" + e.to + "号击杀" : e.cause === "loseHp" ? "失去体力阵亡，无击杀者" : "阵亡" });
 		} else if ((e.kind === "useSkill" || e.kind === "skillTarget") && e.text) {
-			if (e.kind === "useSkill") p.popup(clean(e.text), "wood");
+			if (e.kind === "useSkill") p.popup((e.awaken ? "觉醒 · " : "") + clean(e.text), e.awaken ? "fire" : "wood");
 			if (!active) {
 				drawDirection(e);
 				skillNotice(e);
@@ -717,6 +718,13 @@ function events(g) {
 }
 let noticeTimer;
 function skillNotice(e) {
+	if (e.awaken) {
+		// 觉醒常紧接着新技能或摸牌，保留独立提示，避免被同一帧的后续日志覆盖。
+		const banner = ui.create.div(".pd-awaken", skillLine.parentNode);
+		banner.textContent = seatName(e.from) + "　觉醒【" + clean(e.text) + "】";
+		setTimeout(() => banner.remove(), 3800);
+		return;
+	}
 	skillLine.textContent = directionText(e);
 	clearTimeout(noticeTimer);
 	noticeTimer = setTimeout(() => (skillLine.textContent = ""), 2550);

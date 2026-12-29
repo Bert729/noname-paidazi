@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { build } from "esbuild";
 import { root, dist } from "./engine.js";
 import { version } from "./protocol.js";
+import { catalog } from "./roster.js";
 
 if (process.platform !== "win32" || process.arch !== "x64") throw Error("请在 Windows x64 上制作联机包");
 if (!existsSync(join(dist, "noname/init/onload/LocalConnect.vue.js"))) throw Error("请先构建带联机入口的无名杀本体");
@@ -25,7 +26,7 @@ const written = pipeline(archive.outputStream, createWriteStream(tmp, { flags: "
 const packagePath = "packages/extension/paidazi";
 let count = 0;
 // 白名单中的新编号需要相应的引擎模块和头像，否则旧完整包更新后无法选出新将。
-const rosterFiles = new Set(["dist/character/bert.js", "dist/character/tao.js", "dist/game/config.json", "dist/game/package.js", "dist/noname/init/index.js", "dist/noname/init/local-bans.json.js", "dist/noname/init/local-whitelist.json.js", "dist/noname/library/index.js", "dist/noname/ui/create/index.js"]);
+const rosterFiles = new Set(["dist/character/bert.js", "dist/character/tao.js", "dist/game/config.json", "dist/game/package.js", "dist/mode/identity.js", "dist/mode/guozhan.js", "dist/noname/init/index.js", "dist/noname/init/identityPool.js", "dist/noname/init/localBans.js", "dist/noname/init/local-bans.json.js", "dist/noname/init/local-whitelist.json.js", "dist/noname/library/index.js", "dist/noname/get/index.js", "dist/noname/game/index.js", "dist/noname/ui/create/index.js", "dist/noname/ui/create/menu/pages/characterPackMenu.js"]);
 function add(path, from = join(root, path)) {
 	if (path.startsWith(packagePath + "/src/") || path === packagePath + "/README.md" || path.endsWith("/local-whitelist.json") || rosterFiles.has(path) || /^dist\/image\/character\/(bert|tao)_\w+\.svg$/.test(path)) patch.addFile(from, path);
 	archive.addFile(from, path, { compress: !/[.](?:jpe?g|png|gif|webp|woff2?|mp3)$/i.test(path) });
@@ -40,7 +41,7 @@ function tree(dir, dest, allow = () => true) {
 	}
 }
 function data(path, content) {
-	if (path === "使用说明.txt") patch.addBuffer(Buffer.from(content), path);
+	if (path === "使用说明.txt" || path === packagePath + "/src/catalog.json") patch.addBuffer(Buffer.from(content), path);
 	archive.addBuffer(Buffer.from(content), path);
 	count++;
 }
@@ -55,6 +56,7 @@ tree(join(dist, "audio/effect"), "dist/audio/effect", name => /^(?:drawx?|discar
 for (const name of ["LICENSE", "scripts/local-game.js", "apps/core/noname/init/local-whitelist.json", packagePath + "/package.json", packagePath + "/README.md"]) add(name);
 tree(join(root, packagePath, "src"), packagePath + "/src", name => /^[a-z-]+\.(?:js|css|mjs|html)$/.test(name));
 data("package.json", JSON.stringify({ private: true, type: "module" }));
+data(packagePath + "/src/catalog.json", JSON.stringify(catalog));
 add("runtime/node.exe", process.execPath);
 add("runtime/Node-LICENSE.txt", join(dirname(process.execPath), "LICENSE"));
 for (const name of ["playwright-core", "ws", "esbuild", "@esbuild/win32-x64"]) {

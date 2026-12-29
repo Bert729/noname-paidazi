@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { extname, resolve, sep } from "node:path";
+import { catalog, characters } from "./roster.js";
 
 // 牌桌类型与模型设置分开，只有军争允许机器人补位。
 export const formats = {
@@ -14,14 +15,25 @@ export const formats = {
 export const root = fileURLToPath(new URL("../../../../", import.meta.url));
 export const dist = resolve(root, "dist");
 export const table = JSON.parse(readFileSync(resolve(root, "apps/core/noname/init/local-whitelist.json"), "utf8"));
-export const heroes = Object.fromEntries(Object.values(table).flatMap(group => Object.entries(group).map(([name, id]) => [id, name])));
+export const reference = Object.values(table)
+	.flatMap(group => Object.values(group))
+	.filter(id => Object.hasOwn(catalog.names, id));
+export const heroes = catalog.names;
 const alternate = { re_liubei: "liubei", re_luxun: "luxun", ol_jiangwei: "sp_jiangwei", re_zhaoyun: "sp_zhaoyun" };
 export const lordOnly = Object.entries(table.常备主)
 	.filter(([label]) => label.includes("仅主"))
 	.map(([, id]) => id);
-export function checkPool(ids) {
+export function checkPool(ids, format, contest) {
+	if (!contest) {
+		if (ids.length < format.size) throw Error(format.name + "至少需要 " + format.size + " 名武将，请在将池中补充");
+		return ids.length;
+	}
 	const families = new Set(ids.map(id => Object.keys(alternate).find(key => alternate[key] === id) || id));
 	const ordinary = [...families].filter(id => !lordOnly.includes(id)).length;
+	if (format.id !== "identity") {
+		if (ordinary < format.size) throw Error(format.name + "至少需要 " + format.size + " 组非仅主武将");
+		return ordinary;
+	}
 	if (families.size < 8 || ordinary < 7) throw Error("将池需满足八个不同武将，其中至少七名可供非主公选择");
 	return ordinary;
 }
@@ -42,6 +54,11 @@ export async function launchEngine(options, receive, error, progress = () => {})
 				if (!msg.text().includes("Failed to load resource")) console.log(msg.text().slice(0, 500));
 			});
 		const config = JSON.parse(await readFile(resolve(dist, "game/config.json"), "utf8"));
+		config.characters = characters;
+		// 取将类技能也要遵循房主选择，不能在隔离引擎里再次套用默认名单。
+		const selected = new Set(options.pool);
+		config.localEditablePools = true;
+		config[options.format.id + "_banned"] = Object.keys(heroes).filter(id => !selected.has(id));
 		// 隔离页不打开单机录像菜单，未初始化其录像索引。复盘由房间统一记录。
 		Object.assign(config, { video: "0", show_splash: "off", new_tutorial: true, mode: options.format.id, extensions: [], extension_auto_import: false, auto_confirm: true, auto_skill: false, auto_mark_identity: false, animation: false, game_speed: "vvfast", duration: 10, background_audio: false, background_speak: false, background_music: "music_off", touchscreen: false, show_auto: false, auto_choose: true, confirm_exit: false });
 		Object.assign(config.mode_config.identity, { player_number: 8, identity_mode: "normal", double_nei: false, double_character: false, enable_commoner: false, enhance_zhu: false, change_card: "disabled", change_identity: false, free_choose: false, enable_year_limit: false, auto_mark_identity: false, show_identity_on_death: true });
@@ -80,7 +97,7 @@ export async function launchEngine(options, receive, error, progress = () => {})
 				window.matchSetup = data;
 				localStorage.setItem("gplv3_noname_alerted", "true");
 			},
-			{ ...options, table, alternate, lordOnly }
+			{ ...options, table, alternate: options.contest ? alternate : {}, lordOnly: options.contest ? lordOnly : [] }
 		);
 		await page.goto(origin + "/", { waitUntil: "domcontentloaded", timeout: 45000 });
 		return { page, close: () => browser.close() };

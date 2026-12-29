@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { gzip, brotliCompress, constants } from "node:zlib";
 import { build } from "esbuild";
 import { dist, heroes } from "./engine.js";
+import { catalog, characters, portraitFile } from "./roster.js";
 
 const compress = promisify(gzip);
 const brotli = promisify(brotliCompress);
@@ -52,13 +53,23 @@ async function bundle() {
 }
 const hash = createHash("sha256").update(map).digest("base64");
 
-const markup = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>无名杀 · 身份局</title><script type="importmap">' + map + '</script><link rel="stylesheet" href="/arena.css"><script type="module" src="/arena.js"></script></head><body></body></html>';
+const markup = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>无名杀 · 联机</title><script type="importmap">' + map + '</script><link rel="stylesheet" href="/arena.css"><script type="module" src="/arena.js"></script></head><body></body></html>';
 const config = JSON.parse(readFileSync(join(dist, "game/config.json"), "utf8"));
-Object.assign(config, { show_splash: "off", new_tutorial: true, mode: "identity", cards: ["standard", "extra"], characters: [], localTaoPackSeen: true, extension_auto_import: false, extensions: [], plays: [], background_music: "music_off", background_audio: false, background_speak: false, confirm_exit: false, auto_check_update: false, card_style: "default", totouched: true, toscrolled: true, touchscreen: false, enable_drag: false });
-const manifest = readFileSync(join(dist, "game/package.js"), "utf8") + '\nObject.assign(window.noname_package,{character:{},card:{standard:"标准",extra:"军争"},mode:{identity:"身份"},play:{},music:{},font:{}});';
+// 客户端加载与主机相同的武将和跨包技能，选将范围只由房主下发。
+const modes = { identity: "身份", versus: "对抗", doudizhu: "斗地主", single: "单挑" };
+// 访客只渲染房主下发的可选项，不能用本机默认禁将覆盖它们。
+config.localEditablePools = true;
+for (const mode of Object.keys(modes)) config[mode + "_banned"] = [];
+export const onlinePacks = [...characters.map(name => "/character/" + name + ".js"), ...Object.keys(modes).map(name => "/mode/" + name + ".js")];
+// 部分武将直接引用同名国战版本的立绘。
+export const sharedPortraits = new Set(Object.values(catalog.portraits).map(file => "/image/character/" + file));
+Object.assign(config, { show_splash: "off", new_tutorial: true, mode: "identity", cards: ["standard", "extra"], characters, localTaoPackSeen: true, extension_auto_import: false, extensions: [], plays: [], background_music: "music_off", background_audio: false, background_speak: false, confirm_exit: false, auto_check_update: false, card_style: "default", totouched: true, toscrolled: true, touchscreen: false, enable_drag: false, auto_confirm: true });
+const manifest = readFileSync(join(dist, "game/package.js"), "utf8") + "\nObject.assign(window.noname_package,{character:Object.fromEntries(" + JSON.stringify(characters) + '.map(id=>[id,window.noname_package.character[id]])),card:{standard:"标准",extra:"军争"},mode:' + JSON.stringify(modes) + ",play:{},music:{},font:{}});";
 export const types = { ".mp3": "audio/mpeg", ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json", ".jpg": "image/jpeg", ".webp": "image/webp", ".png": "image/png", ".gif": "image/gif", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf" };
 // 只映射构建产物中的前端模块和游戏素材。没有通用文件接口或目录列表。
 export function publicPath(path) {
+	if (onlinePacks.includes(path)) return true;
+	if (path.startsWith("/image/character/")) return /^\/image\/character\/[\p{L}\d_]+\.(?:jpg|svg)$/u.test(path);
 	if (/^\/audio\/(?:card\/(?:male\/|female\/)?[a-z0-9_]+|effect\/(?:drawx?|recover|discard|equip[1-5]|damage(?:2|_fire|_thunder)?))\.mp3$/.test(path)) return true;
 	if (!/^\/[a-zA-Z0-9_@+./~%-]+$/.test(path) || path.includes("..") || path.includes("%")) return false;
 	if (/^\/(?:noname|node_modules\/\.pnpm|_virtual)\/.+\.(?:js|css)$/.test(path)) return true;
@@ -77,9 +88,10 @@ export async function source(path) {
 	if (path === "/arena.css") return readFile(new URL(path.slice(1), import.meta.url));
 	if (path === "/game/config.json") return Buffer.from(JSON.stringify(config));
 	if (path === "/game/package.js") return Buffer.from(manifest);
-	if (path.startsWith("/image/character/")) {
+	if (path.startsWith("/image/character/") && !sharedPortraits.has(path)) {
 		const id = path.split("/").at(-1).split(".")[0];
-		if (!Object.hasOwn(heroes, id) && !/^default_silhouette_(male|female|double)$/.test(id)) throw Error("Unknown portrait");
+		if (Object.hasOwn(heroes, id)) return readFile(join(dist, "image/character", portraitFile(id)));
+		if (!/^default_silhouette_(male|female|double)$/.test(id)) throw Error("Unknown portrait");
 	}
 	const file = resolve(dist, path.slice(1));
 	if (!file.startsWith(dist + sep)) throw Error("Invalid asset");

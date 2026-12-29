@@ -9,7 +9,8 @@ import { spawn } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { Match } from "./match.js";
 import { personas } from "./mind.js";
-import { formats, root, dist, heroes, lordOnly, checkPool, browserPath } from "./engine.js";
+import { formats, root, dist, heroes, reference, lordOnly, checkPool, browserPath } from "./engine.js";
+import { catalog, portraitFile } from "./roster.js";
 import { settings, defaults } from "./models.js";
 import { version } from "./protocol.js";
 import { serveArena } from "./arena-assets.js";
@@ -36,9 +37,9 @@ const lan = () =>
 		.map(x => "http://" + x.address + ":" + guestPort);
 const sockets = new Set(),
 	roles = ["zhu", "zhong", "fan", "nei"];
-// 当前将池首次升级时启用新包。命名预设只替换凌统版本，保留玩家选定的范围。
+// 凌统替换仅针对旧版存档，用户现在可以同时选择两个版本。
 function migratePool(ids) {
-	return [...new Set(ids.map(id => (id === "ol_lingtong" ? "xin_lingtong" : id)))].filter(id => Object.hasOwn(heroes, id));
+	return [...new Set(ids.map(id => (!saved.taoPackSeen && id === "ol_lingtong" ? "xin_lingtong" : id)))].filter(id => Object.hasOwn(heroes, id));
 }
 const room = {
 	config: settings(saved.config || defaults),
@@ -48,7 +49,8 @@ const room = {
 	presets: (saved.presets || []).map(p => ({ ...p, ids: migratePool(p.ids) })),
 	profiles: saved.profiles || [],
 	people: (saved.people || personas).map(({ name, style, risk, talk }) => ({ name, style, risk, talk })),
-	pool: saved.pool ? migratePool([...saved.pool, ...(saved.taoPackSeen ? [] : Object.keys(heroes).filter(id => id.startsWith("tao_")))]) : Object.keys(heroes),
+	pool: saved.pool ? migratePool([...saved.pool, ...(saved.taoPackSeen ? [] : reference.filter(id => id.startsWith("tao_")))]) : reference.slice(),
+	contest: saved.contest === true,
 	roster: [],
 	format: formats.identity,
 	native: true,
@@ -59,8 +61,8 @@ const room = {
 	status: "",
 	match: null,
 	save() {
-		const { config, memory, totals, presets, people, pool, profiles } = this;
-		writeFileSync(file + ".tmp", JSON.stringify({ config, memory, totals, presets, people, pool, profiles, taoPackSeen: true }), { mode: 0o600 });
+		const { config, memory, totals, presets, people, pool, contest, profiles } = this;
+		writeFileSync(file + ".tmp", JSON.stringify({ config, memory, totals, presets, people, pool, contest, profiles, taoPackSeen: true }), { mode: 0o600 });
 		renameSync(file + ".tmp", file);
 	},
 	update() {
@@ -70,11 +72,11 @@ const room = {
 			const seat = this.match ? this.match.seat(index) : index + 1;
 			if (!ws.host && index < 1) continue;
 			const roster = (this.match?.roster || this.roster).map(({ name, bot, ready, connected, auto, mute, persona, avatar, model, token }) => ({ name, bot, ready, connected, auto, mute, avatar, vacant: !bot && !connected && !token && name === "等待好友", canRecover: ws.host && !!token && !connected && !bot, persona: persona.name, model: ws.host ? model : undefined }));
-			const state = { type: "state", version, format: this.format, native: this.native, host: ws.host, open: !!this.invite, roster, seat, watch: this.watch, playing: !!this.match, game: this.match?.view(seat, ws.host, ws.view), view: ws.view || 0 };
+			const state = { type: "state", version, format: this.format, native: this.native, contest: this.contest, poolSize: this.pool.length, host: ws.host, open: !!this.invite, roster, seat, watch: this.watch, playing: !!this.match, game: this.match?.view(seat, ws.host, ws.view), view: ws.view || 0 };
 			if (ws.host) {
 				state.info = { hasKey: !!this.key, browser: !!browserPath, urls: this.invite && this.lan ? [...lan(), "http://127.0.0.1:" + guestPort].map(url => url + "/#" + this.invite) : [], publicURL: this.publicURL ? this.publicURL + "/#" + this.invite : "", network: this.lan, status: this.status };
 				if (ws.revision !== revision) {
-					state.editor = { formats: Object.values(formats), config: this.config, people: this.people, heroes, pool: this.pool, presets: this.presets };
+					state.editor = { formats: Object.values(formats), config: this.config, people: this.people, heroes, packs: catalog.packs, byPack: catalog.byPack, reference, pool: this.pool, presets: this.presets };
 					ws.revision = revision;
 				}
 			}
@@ -89,7 +91,7 @@ if (room.config.url !== defaults.url) room.key = "";
 function bot(i) {
 	const profile = room.profiles[i];
 	const persona = room.people.find(p => p.name === profile?.persona) || room.people[i % room.people.length];
-	return { name: profile?.name || persona.name, persona, avatar: profile?.avatar || Object.keys(heroes)[[0, 12, 23, 29, 43, 52, 70, 88][i]], bot: true, auto: false, ready: true, connected: false, model: profile?.model || "", mute: false };
+	return { name: profile?.name || persona.name, persona, avatar: profile?.avatar || reference[[0, 12, 23, 29, 43, 52, 70, 88][i]], bot: true, auto: false, ready: true, connected: false, model: profile?.model || "", mute: false };
 }
 function stopNetwork() {
 	if (cloud) {
@@ -222,16 +224,17 @@ function start(d) {
 	if (room.format.id !== "identity" && room.roster.some(s => s.bot || !s.connected || !s.ready)) throw Error("请等全部真人入座并准备");
 	if (!room.native && room.config.mode === "pure" && !room.key && !room.config.url.startsWith("http://")) throw Error("纯模型模式需要先配置模型密钥或本机接口");
 	if (!browserPath) throw Error("未找到 Chrome 或 Edge，可设置 PAIDAZI_BROWSER");
+	const ordinary = checkPool(room.pool, room.format, room.contest);
 	let lock;
 	if (room.watch) {
 		lock = { seat: Math.max(1, Math.min(8, Math.trunc(+d.seat) || 1)), hero: room.pool.includes(d.hero) ? d.hero : "", role: roles.includes(d.role) ? d.role : "" };
-		if (lordOnly.includes(lock.hero)) lock.role = "zhu";
-		if (lock.hero && !lordOnly.includes(lock.hero) && checkPool(room.pool) === 7) {
+		if (room.contest && lordOnly.includes(lock.hero)) lock.role = "zhu";
+		if (room.contest && lock.hero && !lordOnly.includes(lock.hero) && ordinary === 7) {
 			if (lock.role === "zhu") throw Error("指定该主公还需要多一名常规武将");
 			if (!lock.role) lock.role = roles[1 + Math.floor(Math.random() * 3)];
 		}
 	}
-	const match = new Match(room, { pool: room.pool, lock, format: room.format, native: room.native });
+	const match = new Match(room, { pool: room.pool, contest: room.contest, lock, format: room.format, native: room.native });
 	room.match = match;
 	match.start();
 }
@@ -328,10 +331,12 @@ async function handle(ws, d) {
 		revision++;
 		room.save();
 	} else if (d.type === "pool" && !match) {
-		const ids = Object.keys(heroes).filter(k => d.ids?.includes(k));
-		checkPool(ids);
+		const selected = new Set(Array.isArray(d.ids) ? d.ids : []);
+		const ids = Object.keys(heroes).filter(k => selected.has(k));
+		if (!ids.length) throw Error("请至少选一名武将");
 		room.pool = ids;
-		if (str(d.name)) room.presets = [{ name: str(d.name), ids }, ...room.presets.filter(p => p.name !== str(d.name))].slice(0, 20);
+		room.contest = d.contest === true;
+		if (str(d.name)) room.presets = [{ name: str(d.name), ids, contest: room.contest }, ...room.presets.filter(p => p.name !== str(d.name))].slice(0, 20);
 		revision++;
 		room.save();
 	} else if (d.type === "start") start(d);
@@ -391,7 +396,7 @@ function serve(host, localClient = false) {
 	const localPort = localClient ? 8096 : port;
 	const validHost = name => ["127.0.0.1:" + localPort, "localhost:" + localPort].includes(name);
 	const app = createServer(async (req, res) => {
-		const path = req.url.split("?")[0];
+		let path = req.url.split("?")[0];
 		res.setHeader("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" + (localClient ? "; connect-src 'self' ws: wss:" : ""));
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		res.setHeader("Referrer-Policy", "no-referrer");
@@ -419,6 +424,7 @@ function serve(host, localClient = false) {
 				res.end(version);
 				return;
 			}
+			if (/^\/(hero|voice|image\/character)\//.test(path)) path = decodeURIComponent(path);
 			if ((localClient || room.invite) && (await serveArena(path, req, res))) return;
 			if (path === "/favicon.ico") {
 				res.writeHead(204);
@@ -434,7 +440,7 @@ function serve(host, localClient = false) {
 					data = Buffer.from(html);
 				}
 				mime = path === "/" ? "text/html" : path.endsWith("css") ? "text/css" : "text/javascript";
-			} else if (/^\/voice\/[a-z0-9_]+$/i.test(path) && Object.hasOwn(heroes, path.slice(7))) {
+			} else if (path.startsWith("/voice/") && Object.hasOwn(heroes, path.slice(7))) {
 				const key = path.slice(7);
 				if (!localClient && !room.match?.frame?.board.some(p => p.hero === key)) throw Error();
 				const voice = join(dist, "audio/die/" + key + ".mp3");
@@ -448,11 +454,10 @@ function serve(host, localClient = false) {
 			} else if (path === "/table.jpg") {
 				data = await readFile(join(dist, "image/background/zhulin_bg.jpg"));
 				mime = "image/jpeg";
-			} else if (/^\/hero\/[a-z0-9_]+$/i.test(path) && Object.hasOwn(heroes, path.slice(6))) {
-				const key = path.slice(6),
-					ext = /^(bert|tao)_/.test(key) ? "svg" : "jpg";
-				data = await readFile(join(dist, "image/character/" + key + "." + ext));
-				mime = ext === "svg" ? "image/svg+xml" : "image/jpeg";
+			} else if (path.startsWith("/hero/") && Object.hasOwn(heroes, path.slice(6))) {
+				const file = portraitFile(path.slice(6));
+				data = await readFile(join(dist, "image/character", file));
+				mime = file.endsWith(".svg") ? "image/svg+xml" : "image/jpeg";
 			} else throw Error();
 			if (mime.startsWith("text/") && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) {
 				data = gzipSync(data);
@@ -468,7 +473,8 @@ function serve(host, localClient = false) {
 	});
 	// 加入页只提供本地静态资源。没有房主管理接口和 WebSocket 升级入口。
 	if (localClient) return app;
-	const wss = new WebSocketServer({ noServer: true, maxPayload: 32768, perMessageDeflate: true });
+	// 全选后的武将编号超过 32 KiB，只有房主能发送将池。
+	const wss = new WebSocketServer({ noServer: true, maxPayload: host ? 131072 : 32768, perMessageDeflate: true });
 	app.on("upgrade", (req, socket, head) => {
 		const origin = req.headers.origin;
 		if (req.url !== "/room" || (host ? !validHost(req.headers.host) || origin !== "http://" + req.headers.host : !room.lan || !origin || origin !== "http://127.0.0.1:8096")) return socket.destroy();

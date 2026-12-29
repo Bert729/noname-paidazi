@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, extname } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { root, dist, heroes } from "./engine.js";
-import { publicPath, source, types, arenaPolicy } from "./arena-assets.js";
+import { publicPath, source, types, arenaPolicy, onlinePacks, sharedPortraits } from "./arena-assets.js";
 import { version } from "./protocol.js";
 
 const dir = join(root, "output", "牌搭子好友端-" + version);
@@ -27,7 +27,7 @@ try {
 	await add("/", html.replace("<html ", '<html data-client="' + version + '" '), "text/html; charset=utf-8");
 	for (const path of ["app.js", "style.css"]) await add("/" + path, await readFile(new URL(path, import.meta.url)), types[extname(path)]);
 	const { imports } = JSON.parse((await readFile(join(dist, "index.html"), "utf8")).match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
-	for (const path of ["/arena", "/arena.js", "/arena.css", "/game/config.json", "/game/package.js", "/game/update.js", "/game/keyWords.js", "/image/background/ol_bg.jpg", "/character/perfectPairs.js", "/character/rank.js", "/character/replace.js", "/mode/identity.js", "/card/standard.js", "/card/extra.js", imports.dedent, imports.vue, imports["pinyin-pro"], "/image/background/zhulin_bg.jpg", "/font/xinwei.woff2", "/font/huangcao.woff2", "/font/suits.woff2", "/font/xiaozhuan.woff2"]) await include(path);
+	for (const path of ["/arena", "/arena.js", "/arena.css", "/game/config.json", "/game/package.js", "/game/update.js", "/game/keyWords.js", "/image/background/ol_bg.jpg", "/character/perfectPairs.js", "/character/rank.js", "/character/replace.js", ...onlinePacks, "/card/standard.js", "/card/extra.js", imports.dedent, imports.vue, imports["pinyin-pro"], "/image/background/zhulin_bg.jpg", "/font/xinwei.woff2", "/font/huangcao.woff2", "/font/suits.woff2", "/font/xiaozhuan.woff2"]) await include(path);
 	index.files["/table.jpg"] = index.files["/image/background/zhulin_bg.jpg"];
 	for (const sub of ["noname/util/sandbox", "theme", "layout", "image/card", "image/emotion/throw_emotion", "image/mode/identity", "audio/card", "audio/effect"]) {
 		for (const name of (await readdir(join(dist, sub), { recursive: true })).sort()) {
@@ -38,9 +38,14 @@ try {
 	for (const id of [...Object.keys(heroes), "default_silhouette_double", "default_silhouette_female", "default_silhouette_male"]) {
 		const path = "/image/character/" + id + (/^(bert|tao)_/.test(id) ? ".svg" : ".jpg");
 		await include(path);
-		index.files["/hero/" + id] = index.files[path];
+		index.files[encodeURI(path)] = index.files[path];
+		index.files["/hero/" + encodeURIComponent(id)] = index.files[path];
 		const voice = join(dist, "audio/die", id + ".mp3");
-		await add("/voice/" + id, existsSync(voice) ? await readFile(voice) : Buffer.alloc(0), "audio/mpeg");
+		await add("/voice/" + encodeURIComponent(id), existsSync(voice) ? await readFile(voice) : Buffer.alloc(0), "audio/mpeg");
+	}
+	for (const path of sharedPortraits) {
+		if (!index.files[path]) await include(path);
+		index.files[encodeURI(path)] = index.files[path];
 	}
 } finally {
 	await file.close();

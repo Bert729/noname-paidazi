@@ -2,7 +2,7 @@
 export default async function preload({ lib, game, get, ui, _status }) {
 	await (await import("/noname/init/browser.js")).default({ lib, game });
 	const send = window.paidazi,
-		{ table, pool, lock, alternate, lordOnly: only, format, native, bots } = window.matchSetup;
+		{ table, pool, contest, lock, alternate, lordOnly: only, format, native, bots } = window.matchSetup;
 	const mode = format.id;
 	const automated = new Set(bots);
 	const position = p => (mode === "versus" ? (p.side ? "red" : "blue") : p.identity);
@@ -23,10 +23,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			.trim()
 			.slice(0, 230);
 	const tr = x => (x ? plain(get.translation(x)) : "");
-	const title = id =>
-		Object.values(table)
-			.flatMap(group => Object.entries(group))
-			.find(([, value]) => value === id)?.[0] || tr(id);
+	const referenceNames = new Map(Object.values(table).flatMap(group => Object.entries(group).map(([name, id]) => [id, name])));
+	const title = id => (contest && referenceNames.get(id)) || tr(id);
 	// 公开的技能规则保留全文，不套用操作标题的 230 字上限。
 	const skillText = (id, player) => tr(id) + " · " + get.skillInfoTranslation(id, id === "tao_nongchao" ? player : undefined);
 	const card = c => ({ name: c.name, label: tr(c), type: get.type(c, "trick"), point: c.number, suit: c.suit, nature: c.nature });
@@ -238,12 +236,19 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		seats.push(...game.players);
 		if (seats.length !== format.size) throw Error(format.name + "的引擎座位不匹配，实际 " + seats.length);
 		lib.init.onfree();
-		const reserved = Object.values(table.常备主);
-		const idsOK = pool.filter(id => lib.character[id]);
+		const idsOK = new Set(pool.filter(id => lib.character[id]));
+		if (idsOK.size !== pool.length)
+			throw Error(
+				"有武将未加载，请检查武将包并重新构建：" +
+					pool
+						.filter(id => !idsOK.has(id))
+						.slice(0, 5)
+						.join("、")
+			);
 		const family = id => Object.keys(alternate).find(k => alternate[k] === id) || id;
-		const unused = [...new Set(idsOK.map(family))].filter(id => id !== family(lock?.hero));
-		const choices = id => [id, alternate[id]].filter(x => idsOK.includes(x));
-		const quota = { zhu: 10, fan: 7, zhong: 8, nei: 9 };
+		const unused = [...new Set(pool.map(family))].filter(id => id !== family(lock?.hero));
+		const choices = id => [id, alternate[id]].filter(x => idsOK.has(x));
+		const quota = contest ? { zhu: 6, fan: 7, zhong: 8, nei: 9 } : { zhu: 3, fan: 3, zhong: 4, nei: 6 };
 		const fixed = p => lock?.hero && lock.seat === seat(p);
 		const candidate = id => ({ kind: "hero", key: id, label: title(id), info: lib.character[id].skills.map(skill => skillText(skill)).join(" / "), profile: profile(id) });
 		const ask = async (p, group) => {
@@ -331,13 +336,18 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		}
 		// 先公布主公。其余七人按同名组无放回分发，池子不足时轮流各发一组。
 		const shuffled = unused.slice().randomSort();
-		const first = shuffled.filter(id => reserved.includes(id)).slice(0, 4);
-		const lordGroup = shuffled.filter(id => !only.includes(id)).length <= (lock?.hero && lock.seat !== 1 ? 6 : 7) ? shuffled.filter(id => only.includes(id)) : first.concat(shuffled.filter(id => !reserved.includes(id)).slice(0, quota.zhu - first.length));
+		// 普通局按本体的势力筛选常备主。比赛预设才使用表中指定的常备主和仅主。
+		const reserved = new Set(contest ? Object.values(table.常备主) : shuffled.filter(id => lib.character[id]?.isZhugong));
+		const lords = shuffled.filter(id => reserved.has(id));
+		const first = contest ? lords.slice(0, 4) : [...new Map(lords.map(id => [lib.character[id].group, id])).values()];
+		const mustPickLordOnly = shuffled.filter(id => !only.includes(id)).length <= (lock?.hero && lock.seat !== 1 ? 6 : 7);
+		const count = contest ? quota.zhu + 4 - first.length : quota.zhu;
+		const lordGroup = mustPickLordOnly ? shuffled.filter(id => only.includes(id)) : first.concat(shuffled.filter(id => !reserved.has(id)).slice(0, count));
 		revealPick(await ask(game.zhu, lordGroup));
 		const others = seats.slice(1);
 		const hands = others.map(() => []);
 		const poolLeft = unused.filter(id => !only.includes(id)).randomSort();
-		for (let round = 0; round < 9 && poolLeft.length; round++) {
+		for (let round = 0; round < Math.max(...Object.values(quota)) && poolLeft.length; round++) {
 			for (const [i, p] of others.entries()) {
 				if (poolLeft.length && !fixed(p) && round < quota[p.identity]) hands[i].push(poolLeft.pop());
 			}

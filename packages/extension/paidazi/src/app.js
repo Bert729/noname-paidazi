@@ -540,7 +540,7 @@ function render() {
 	if (!playing) {
 		showModelSettings(custom);
 		const lobby = `<div class="bar"><h2>${watch ? "演武观战 · " : ""}${esc(label)}</h2><span class="muted">${roster.filter(s => s.connected).length} / ${roster.length} 位真人${military ? " · " + roster.filter(s => s.bot).length + " 位 AI" + (host && custom ? "　" + esc(modelLabel()) : "") : " · 纯真人"}</span></div>
-		<p class="muted">${esc(state.format.hint)}</p><div class="grid" data-size="${roster.length}">${roster.map((s, i) => `<article class="tile"><div class="row">${portrait(s.avatar, i)}<div><small>${i + 1} 号位 · ${state.format.id === "versus" ? (i === 0 || i === 3 ? "甲队 · " : "乙队 · ") : ""}${s.bot ? "AI" : i === 0 ? "房主" : "好友"}</small><b>${esc(s.name)}</b><small class="${s.ready ? "yes" : ""}">${s.bot ? (custom ? esc(s.persona) : "无名杀 AI") : s.vacant ? "待入座" : s.connected ? (s.ready ? "已准备" : "未准备") : "未连接"}</small></div></div><footer>${host ? (s.bot ? b("edit", "配置", i) + (!watch && i ? b("vacant", "留空", i) : "") : i && (military || !s.vacant) ? b("kick", s.connected || !military ? "移出" : "补 AI", i) : "") : s.bot || s.vacant ? b("swap", "换到这里", i) : ""}</footer></article>`).join("")}</div>
+		<p class="muted">房主将池 · ${state.poolSize ?? edit.pool?.length ?? "—"} 将　${state.contest ? "比赛发将" : "普通发将"}　${esc(state.format.hint)}</p><div class="grid" data-size="${roster.length}">${roster.map((s, i) => `<article class="tile"><div class="row">${portrait(s.avatar, i)}<div><small>${i + 1} 号位 · ${state.format.id === "versus" ? (i === 0 || i === 3 ? "甲队 · " : "乙队 · ") : ""}${s.bot ? "AI" : i === 0 ? "房主" : "好友"}</small><b>${esc(s.name)}</b><small class="${s.ready ? "yes" : ""}">${s.bot ? (custom ? esc(s.persona) : "无名杀 AI") : s.vacant ? "待入座" : s.connected ? (s.ready ? "已准备" : "未准备") : "未连接"}</small></div></div><footer>${host ? (s.bot ? b("edit", "配置", i) + (!watch && i ? b("vacant", "留空", i) : "") : i && (military || !s.vacant) ? b("kick", s.connected || !military ? "移出" : "补 AI", i) : "") : s.bot || s.vacant ? b("swap", "换到这里", i) : ""}</footer></article>`).join("")}</div>
 		${
 			host && !watch
 				? `<section class="panel"><div class="bar"><b>邀请好友　${esc(state.version || "")}</b><div class="row">${!info.network ? b("network", "开启局域网") : b("offline", "关闭邀请")}${!info.publicURL ? b("tunnel", "开启公网邀请") : ""}</div></div><small>${info.network ? "在好友端粘贴完整邀请链接。请仅分享给信任的好友。" : "默认仅本机。开启邀请会在访客端口监听局域网，公网模式另启临时隧道。"}</small>${[info.publicURL, ...info.urls]
@@ -719,15 +719,79 @@ function profile(i) {
 	};
 }
 function pool() {
-	pop(
-		`<h2>将池预设</h2><div class="row"><select id="preset"><option value="">当前将池</option>${edit.presets.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join("")}</select>${b("all", "全选")}${b("none", "清空")}</div><fieldset>${Object.entries(edit.heroes)
-			.map(([k, n]) => `<label><input type="checkbox" name="hero" value="${k}" ${edit.pool.includes(k) ? "checked" : ""}>${esc(n)}</label>`)
-			.join("")}</fieldset><div class="row"><input id="poolName" placeholder="预设名（可空）">${b("savePool", "应用将池", "", "main")}</div>`
-	);
-	$("#preset").onchange = () => setPool(edit.presets[val("preset")]?.ids || edit.pool);
-}
-function setPool(ids) {
-	document.querySelectorAll('[name="hero"]').forEach(el => (el.checked = ids.includes(el.value)));
+	if (!edit.byPack) return toast("请重启牌搭子服务以使用新版将池");
+	const all = Object.keys(edit.heroes);
+	const presets = [{ name: "当前将池", ids: edit.pool, contest: state.contest }, { name: "默认名单", ids: edit.reference }, { name: "比赛预设", ids: edit.reference, contest: true }, { name: "全部武将", ids: all }, ...edit.presets];
+	let selected = new Set(edit.pool);
+	pop(`<section class="pool-editor"><h2>房主将池</h2>
+		<div class="row"><label>载入 <select id="preset">${presets.map(({ name, ids }, i) => `<option value="${i}">${esc(name)} · ${ids.length}</option>`).join("")}</select></label>
+		<label>发将 <select id="poolRules">${options({ normal: "普通规则", contest: "比赛规则" }, state.contest ? "contest" : "normal")}</select></label></div>
+		<p class="muted" id="poolHint"></p>
+		<div class="row"><input type="search" id="poolQuery" placeholder="搜索武将名或编号" aria-label="搜索武将名或编号"><select id="poolPack" aria-label="筛选武将包">${options({ "": "全部武将包", ...edit.packs })}</select><label><input type="checkbox" id="poolPicked">只看已选</label></div>
+		<div class="row"><strong class="yes" id="poolCount" aria-live="polite"></strong><button id="pickShown">选中筛选结果</button><button id="clearShown">取消筛选结果</button></div>
+		<div id="poolList"></div>
+		<div class="row"><input id="poolName" maxlength="16" placeholder="另存预设名（可空）" aria-label="预设名"><button id="savePool" class="main">应用将池</button></div></section>`);
+	const list = $("#poolList");
+	const hint = () => {
+		$("#poolHint").textContent = val("poolRules") === "contest" ? "比赛规则启用仅主和指定同名替换。军八主公四常备加六普通，反七、忠八、内九。" : "只有勾选的武将会进入将池，各版本独立发放。好友使用房主的将池。";
+	};
+	let shown = [];
+	const count = () => {
+		$("#poolCount").textContent = "已启用 " + selected.size + " 将　当前显示 " + shown.length;
+		$("#savePool").disabled = !selected.size;
+		$("#pickShown").disabled = $("#clearShown").disabled = !shown.length;
+	};
+	const renderList = () => {
+		const query = val("poolQuery").trim().toLowerCase();
+		const pack = val("poolPack");
+		const picked = $("#poolPicked").checked;
+		shown = [];
+		const groups = [];
+		for (const [key, ids] of Object.entries(edit.byPack)) {
+			if (pack && key !== pack) continue;
+			const visible = ids.filter(id => (!picked || selected.has(id)) && (!query || (edit.heroes[id] + " " + id).toLowerCase().includes(query)));
+			if (!visible.length) continue;
+			shown.push(...visible);
+			groups.push(`<h3>${esc(edit.packs[key])} · ${visible.length}</h3><div class="pool-heroes">${visible.map(id => `<label title="${esc(id)}"><input type="checkbox" name="hero" value="${esc(id)}" ${selected.has(id) ? "checked" : ""}>${esc(edit.heroes[id])}</label>`).join("")}</div>`);
+		}
+		list.innerHTML = groups.join("") || '<p class="muted">没有匹配的武将，请调整筛选条件。</p>';
+		count();
+	};
+	const filter = () => {
+		renderList();
+		list.scrollTop = 0;
+	};
+	$("#poolQuery").oninput = $("#poolPack").onchange = $("#poolPicked").onchange = filter;
+	$("#poolRules").onchange = hint;
+	$("#preset").onchange = () => {
+		const preset = presets[val("preset")];
+		selected = new Set(preset.ids);
+		$("#poolRules").value = preset.contest ? "contest" : "normal";
+		hint();
+		filter();
+	};
+	list.onchange = ({ target }) => {
+		if (target.checked) selected.add(target.value);
+		else selected.delete(target.value);
+		if ($("#poolPicked").checked && !target.checked) renderList();
+		else count();
+	};
+	$("#pickShown").onclick = () => {
+		for (const id of shown) selected.add(id);
+		renderList();
+	};
+	$("#clearShown").onclick = () => {
+		for (const id of shown) selected.delete(id);
+		renderList();
+	};
+	$("#savePool").onclick = () => {
+		const name = val("poolName").trim();
+		if (name && edit.presets.some(p => p.name === name) && !confirm("覆盖同名预设「" + name + "」？")) return;
+		send("pool", { ids: [...selected], name, contest: val("poolRules") === "contest" });
+		modal.close();
+	};
+	hint();
+	renderList();
 }
 function act(index) {
 	if (!state.game?.ticket || locked) return;
@@ -847,16 +911,6 @@ function command(type, i) {
 		}
 		case "pool":
 			pool();
-			break;
-		case "all":
-			setPool(Object.keys(edit.heroes));
-			break;
-		case "none":
-			setPool([]);
-			break;
-		case "savePool":
-			send("pool", { ids: [...document.querySelectorAll('[name="hero"]:checked')].map(x => x.value), name: val("poolName") });
-			modal.close();
 			break;
 		case "persona":
 			showPerson();

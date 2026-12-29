@@ -53,6 +53,8 @@ export function guesses(m, v) {
 		if (remain[role]) remain[role]--;
 	}
 	const result = {};
+	const lastSpy = remain.nei === 1 && (v.role === "zhu" || v.role === "zhong") && v.board.filter(p => p.dead && p.role === "fan").length === 4;
+	const candidates = [];
 	for (const p of v.board) {
 		if (p.n === m.seat || p.role) continue;
 		const x = Math.max(-4, Math.min(4, (m.votes[p.n] || 0) + (m.grudge[p.n] || 0) * (v.role === "fan" ? -0.4 : 0.35)));
@@ -63,6 +65,23 @@ export function guesses(m, v) {
 		const zhong = Math.round((100 * a) / total),
 			fan = Math.round((100 * b) / total);
 		result[p.n] = { zhong, fan, nei: Math.max(0, 100 - zhong - fan) };
+		if (lastSpy && !p.dead) candidates.push({ n: p.n, weight: Math.exp(x) });
+	}
+	if (candidates.length) {
+		// 四反已亮，未明身份中恰有一个内奸。按相对权重归一，再用最大余数法分配舍入差。
+		const sum = candidates.reduce((total, p) => total + p.weight, 0);
+		let remaining = 100;
+		for (const p of candidates) {
+			const exact = (100 * p.weight) / sum;
+			const nei = Math.floor(exact);
+			p.rest = exact - nei;
+			remaining -= nei;
+			result[p.n] = { zhong: 100 - nei, fan: 0, nei };
+		}
+		for (const p of candidates.sort((a, b) => b.rest - a.rest).slice(0, remaining)) {
+			result[p.n].nei++;
+			result[p.n].zhong--;
+		}
 	}
 	return result;
 }

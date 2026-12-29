@@ -614,13 +614,16 @@ function poolOptions() {
 	return Object.fromEntries(edit.pool.map(k => [k, edit.heroes[k]]));
 }
 function describe(e) {
+	if (e.kind === "duelStart") return (e.by ? e.by + "号【" + e.text + "】　" : "") + e.from + "号与" + (e.targets.length ? e.targets.join("、") + "号" : "牌堆") + "拼点";
 	if (e.kind.startsWith("compare")) {
 		const result = e.kind === "compareResult" ? "　" + (e.winner === 0 ? "平局" : e.winner === -1 ? "牌堆胜" : e.winner + " 号胜") : e.kind === "compareChange" ? "　换牌" : "";
 		return "拼点　" + e.from + "号 " + e.left.label + " 对 " + (e.to ? e.to + "号" : "牌堆") + " " + e.right.label + result;
 	}
 	const a = state.roster[e.from - 1]?.name || "",
-		t = e.to ? " → " + e.to + " 号" : "";
+		t = e.targets?.length ? " → " + e.targets.map((n, i) => n + "号" + (e.addedTargets?.[i] ? " 指向 " + e.addedTargets[i] + "号" : "")).join("、") : e.to ? " → " + e.to + " 号" : "";
+	if (e.played?.name === "jiedao" && e.addedTargets?.[0]) return a + " 使用 " + e.text + "，令" + e.to + "号对" + e.addedTargets[0] + "号出杀";
 	if (e.kind === "draw") return a + (e.text ? " " + e.text + "，" : " ") + "摸了 " + e.amount + " 张牌";
+	if (e.kind === "skillTarget") return a + "【" + e.text + "】" + t;
 	if (e.kind === "judge" && typeof e.success === "boolean") return a + " 判定 " + e.text + (e.success ? " · 生效" : " · 失效");
 	if (e.kind === "loseHp") return a + " 失去了 " + e.amount + " 点体力";
 	if (e.kind === "die") return a + (e.to ? " 被 " + e.to + " 号击杀" : e.cause === "loseHp" ? " 因失去体力阵亡（无击杀者）" : " 阵亡");

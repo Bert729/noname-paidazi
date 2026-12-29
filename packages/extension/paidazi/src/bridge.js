@@ -75,6 +75,40 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	let phase = "";
 	// 按结算栈追踪同名牌。子事件（如响应、濒死或五谷选牌）仍在进行时保留父牌。
 	const plays = new WeakMap();
+	// 只记录已发动的公开目标，响应、重连及切换观战视角时沿结算栈恢复。
+	const directions = new WeakMap();
+	const announcedSkills = new WeakMap();
+	let directionId = 0;
+	function setDirection(event, entry) {
+		entry.directionId = ++directionId;
+		directions.set(event, entry);
+	}
+	function activeDirection() {
+		for (let e = _status.event; e; e = e.getParent(1, true)) {
+			const entry = directions.get(e);
+			if (!entry) continue;
+			if (entry.addedTargets) return { ...entry, targets: e.targets.map(seat), addedTargets: e.addedTargets.map(seat) };
+			return entry;
+		}
+		return null;
+	}
+	// 例如御绥发动时尚未选人。只补录已公开技能实际画出的指向线，不广播 chooseTarget 的候选或点选过程。
+	function recordSkillLine(source, position) {
+		const event = get.event();
+		if (!event || event.player !== source || !lib.skill[event.name]) return;
+		const announced = announcedSkills.get(event) || announcedSkills.get(event.getParent());
+		if (!announced || announced.skill !== event.name || announced.from !== seat(source)) return;
+		const target = seat(seats.find(p => p.dataset.position === position));
+		if (!target || target === announced.from || announced.targets.includes(target)) return;
+		let entry = directions.get(event);
+		if (entry?.kind !== "skillTarget" || !pending.includes(entry)) {
+			log("skillTarget", source, seats[target - 1], tr(event.name));
+			entry = pending.at(-1);
+			entry.targets = [];
+			setDirection(event, entry);
+		}
+		entry.targets.add(target);
+	}
 	// 本体用 closeDialog=false 将亮牌交给父事件关闭，例如火攻要等弃牌和伤害都结算完。
 	const shownDialogs = new Map();
 	let playId = 0;
@@ -91,6 +125,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	}
 	const state = (final = false) => ({
 		resolving: final ? [] : resolving(),
+		direction: final ? null : activeDirection(),
 		phaseName: phase,
 		harvest: harvestState(),
 		judgment: final ? null : judgmentState(),
@@ -166,11 +201,31 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		if (prev && prev.to === target) return;
 		const next = { id: ++compareId, from: seat(owner), to: target, left: card(event.card1), right: card(event.card2) };
 		comparison = next;
+		directions.delete(event);
 		comparisons.set(event, next);
 		pending.push({ kind: "compare", round: game.roundNumber || 0, ...next });
 	}
 	function compareStep(e, { state: stage }) {
 		if (stage !== "end") return;
+		// 本体第一步验证拼点条件，下一步才询问手牌。此时仅公布双方，不读取待选的牌。
+		if (e.step === 0 && !e.finished && !e.result?.cancelled && seat(e.player)) {
+			const targets = (e.targets || [e.target]).map(seat).filter(Boolean);
+			if (!targets.length && !e.compareWithCardPile) return;
+			const parent = e.getParent();
+			const skill = lib.skill[parent.name] && lib.translate[parent.name] ? tr(parent.name) : "";
+			// 拼点接替原技能的指向，亮牌后不能再画回第一段（如密诏交牌）的线。
+			if (skill) {
+				directions.delete(parent);
+				const owner = parent.getParent();
+				if (announcedSkills.get(owner)?.skill === parent.name) directions.delete(owner);
+			}
+			const entry = { kind: "duelStart", from: seat(e.player), to: targets[0] || 0, targets, text: skill, by: skill ? seat(parent.player) : 0, round: game.roundNumber || 0 };
+			setDirection(e, entry);
+			pending.push(entry);
+			send({ type: "sync", ...state() });
+			_status.pauseManager.setDelay(waitForDisplay(950));
+			return;
+		}
 		const prev = comparisons.get(e);
 		if (!prev || prev.to !== (e.compareWithCardPile ? 0 : seat(e.target)) || !e.card1 || !e.card2) return;
 		const left = card(e.card1),
@@ -271,6 +326,11 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				const play = pending.at(-1);
 				play.playId = ++playId;
 				plays.set(e, play);
+				// 借刀杀人的第二个目标在本体 useCard 创建时已从 targets 拆出。
+				if (e.addedTargets?.length) {
+					play.addedTargets = e.addedTargets.map(seat);
+					setDirection(e, play);
+				}
 			}
 		} else if (kind === "useSkill" || kind === "logSkillBegin") {
 			const info = lib.skill[e.skill];
@@ -278,8 +338,13 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			// 主动技由 useSkill 直接输出动画，触发技和主动调用 logSkill 的技能另有事件。
 			if (kind === "useSkill" && (info.direct || info.log === false)) return;
 			if (kind === "logSkillBegin" && e.log_event?.name === "useSkill" && e.log_event.skill === e.skill && !info.direct && info.log !== false) return;
-			log("useSkill", e.player, e.targets?.[0], tr(e.skill));
-			if (e.targets?.length) pending.at(-1).targets = e.targets.map(seat).filter(Boolean);
+			const owner = e.log_event || e;
+			const targets = e.targets?.length ? e.targets : e.target ? [e.target] : [];
+			log("useSkill", e.player, targets[0], tr(e.skill));
+			const entry = pending.at(-1);
+			entry.targets = targets.map(seat).filter(Boolean);
+			announcedSkills.set(owner, { skill: e.skill, from: entry.from, targets: entry.targets });
+			if (entry.targets.some(n => n !== entry.from)) setDirection(owner, entry);
 		} else if ((kind === "showCards" || kind === "discard") && e.cards?.length && !e.blank && e.visible !== false) {
 			const visible = e.cards.filter(c => !e.hiddencards?.includes(c) && !e.hiddenCards?.includes(c));
 			if (!visible.length) return;
@@ -786,6 +851,11 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	lib.arenaReady.push(() => {
 		lib.config.version = lib.version;
 		lib.config.duration = native ? 100 : 12;
+		const addVideo = game.addVideo.bind(game);
+		game.addVideo = (type, source, content) => {
+			if (type === "line" && !done && seats.length && content) recordSkillLine(source, content[0]);
+			return addVideo(type, source, content);
+		};
 		game[mode === "versus" ? "chooseCharacterTwo" : "chooseCharacter"] = () =>
 			game.createEvent("chooseCharacter", false).setContent(async () => {
 				await draft();

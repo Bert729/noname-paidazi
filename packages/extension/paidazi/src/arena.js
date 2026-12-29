@@ -322,8 +322,8 @@ function cancelChoice() {
 }
 async function playChoice(event, g, choice) {
 	const { moves, ticket } = g;
-	// 判定保留牌桌上的指向提示，避免居中的重复提示遮住牌面。
-	const prompt = g.judgment ? "" : clean(g.prompt) || undefined;
+	// 判定及多目标操作保留牌桌上的指向提示，避免居中的重复提示遮住牌面。
+	const prompt = g.judgment || g.direction ? "" : clean(g.prompt) || undefined;
 	let index;
 	if (g.event === "chooseCharacter") {
 		draft(
@@ -604,6 +604,48 @@ function settleCards(g) {
 		else setTimeout(() => item.node.delete(), Math.max(700, 1850 - (performance.now() - item.at)));
 	}
 }
+function seatName(n) {
+	return n + "号" + (state.game.board[n - 1].short || state.roster[n - 1].name);
+}
+function directionText(e) {
+	const targets = e.targets || [e.to];
+	if (e.kind === "duelStart") {
+		const cause = e.text ? (e.by ? seatName(e.by) : "") + "【" + clean(e.text) + "】　" : "";
+		return cause + seatName(e.from) + " 与 " + (targets.length ? targets.map(seatName).join("、") : "牌堆") + " 拼点";
+	}
+	if (e.addedTargets) {
+		const pairs = targets.map((n, i) => {
+			const next = e.addedTargets[i];
+			if (!next) return seatName(n);
+			return e.played.name === "jiedao" ? "令" + seatName(n) + "对" + seatName(next) + "出杀" : seatName(n) + " → " + seatName(next);
+		});
+		return seatName(e.from) + "【" + get.translation(e.played.name) + "】　" + pairs.join("、");
+	}
+	const others = targets.filter(n => n && n !== e.from);
+	const action = e.kind === "useSkill" ? "发动【" + clean(e.text) + "】" : e.kind === "skillTarget" ? "【" + clean(e.text) + "】" : clean(e.text);
+	return seatName(e.from) + "　" + action + (others.length ? " → " + others.map(seatName).join("、") : "");
+}
+function drawDirection(e) {
+	const from = player(e.from);
+	for (const [i, n] of (e.targets || [e.to]).entries()) {
+		if (!n) continue;
+		if (n !== e.from) from.line(player(n), { color: "green", duration: 1900 });
+		const next = e.addedTargets?.[i];
+		if (next) player(n).line(player(next), { color: "fire", duration: 2200 });
+	}
+}
+let directionLine, lastDirection;
+function showDirection(g) {
+	const active = g.comparison || g.report ? null : g.direction;
+	const key = active && JSON.stringify([layoutSeat, active.directionId, active.targets, active.addedTargets]);
+	if (key === lastDirection) return;
+	lastDirection = key;
+	directionLine.textContent = active ? directionText(active) : "";
+	if (active) {
+		drawDirection(active);
+		skillLine.textContent = "";
+	}
+}
 function events(g) {
 	const log = g.log;
 	if (g.comparison && lastSeq === undefined) compare(g.comparison);
@@ -619,6 +661,8 @@ function events(g) {
 			if (!initial || g.comparison?.id === e.id || e.kind === "compareResult") compare(e);
 			continue;
 		}
+		// 正在结算的目标由快照维护，不能随短暂的发动动画一起消失。
+		const active = e.directionId && e.directionId === g.direction?.directionId;
 		sound(e, p);
 		if (e.kind === "chat") {
 			bubble(e.from, e.text, e.seq);
@@ -629,7 +673,10 @@ function events(g) {
 			else if (!e.rejudge) p.$throw(makeCard(e.played), 1800, false, false, false);
 			if (e.kind === "respond") p.popup("打出" + get.translation(e.played.name));
 			else if (e.kind === "useCard") {
-				for (const target of e.targets || [e.to]) if (target && target !== e.from) p.line(player(target), "green");
+				if (!active) {
+					drawDirection(e);
+					if (e.addedTargets) skillNotice(e);
+				}
 				if (e.played.name === "jiu") p.popup("酒", "fire");
 			}
 		} else if (e.kind === "damage" && e.to) {
@@ -656,10 +703,12 @@ function events(g) {
 		else if (e.kind === "die") {
 			p.popup("阵亡");
 			skillNotice({ ...e, to: 0, text: e.to ? "被" + e.to + "号击杀" : e.cause === "loseHp" ? "失去体力阵亡，无击杀者" : "阵亡" });
-		} else if (e.kind === "useSkill" && e.text) {
-			p.popup(clean(e.text), "wood");
-			for (const target of e.targets || [e.to]) if (target && target !== e.from) p.line(player(target), "green");
-			skillNotice(e);
+		} else if ((e.kind === "useSkill" || e.kind === "skillTarget") && e.text) {
+			if (e.kind === "useSkill") p.popup(clean(e.text), "wood");
+			if (!active) {
+				drawDirection(e);
+				skillNotice(e);
+			}
 		} else if (e.kind === "skillChoice" || e.kind === "bid") {
 			p.popup(clean(e.text));
 			skillNotice(e);
@@ -668,10 +717,7 @@ function events(g) {
 }
 let noticeTimer;
 function skillNotice(e) {
-	const p = state.game.board[e.from - 1];
-	const action = e.kind === "useSkill" ? "发动【" + clean(e.text) + "】" : clean(e.text);
-	const targets = (e.targets || [e.to]).filter(n => n && n !== e.from);
-	skillLine.textContent = e.from + "号 " + (p?.short || state.roster[e.from - 1].name) + "　" + action + (targets.length ? " → " + targets.join("、") + "号" : "");
+	skillLine.textContent = directionText(e);
 	clearTimeout(noticeTimer);
 	noticeTimer = setTimeout(() => (skillLine.textContent = ""), 2550);
 }
@@ -707,6 +753,7 @@ function render(data) {
 	}
 	phaseLine.textContent = g.report ? "" : (state.watch ? (state.view ? state.view + "号视角" : "全身份观战") + "　" : "") + state.format.name + "　" + (g.round ? "第" + g.round + "轮　" + (g.phaseName ? g.phaseName + "阶段　" : "") + "牌堆 " + g.left : "选将中");
 	events(g);
+	showDirection(g);
 	settleCards(g);
 	showJudgment(g.judgment);
 }
@@ -818,6 +865,7 @@ function setup() {
 	window.addEventListener("resize", () => requestAnimationFrame(() => ui.updatehl()));
 	statusLine = ui.create.div(".pd-status", ui.arena);
 	skillLine = ui.create.div(".pd-skill", ui.create.div(".pd-notices", ui.arena));
+	directionLine = ui.create.div(".pd-direction", skillLine.parentNode);
 	phaseLine = ui.create.div(".pd-phase", ui.window);
 	window.addEventListener("click", inspectPlayer, true);
 	window.addEventListener(

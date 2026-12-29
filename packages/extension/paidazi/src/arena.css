@@ -357,6 +357,7 @@ body {
 	z-index: 18;
 }
 #arena .pd-skill,
+#arena .pd-direction,
 #arena .pd-judgment {
 	position: relative;
 	padding: 6px 16px;
@@ -406,7 +407,9 @@ body {
 #arena .pd-judgment[data-effect="false"] {
 	color: #ffb4a1;
 }
-#arena .pd-skill:empty {
+#arena .pd-skill:empty,
+#arena .pd-direction:empty,
+#arena:has(> .pd-comparison) .pd-direction {
 	display: none;
 }
 /* 避免选将框聚焦时把整个牌桌滚出视口。手牌与对话框仍使用各自的滚动容器。 */

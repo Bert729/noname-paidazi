@@ -91,6 +91,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		resolving: final ? [] : resolving(),
 		phaseName: phase,
 		harvest: harvestState(),
+		judgment: final ? null : judgmentState(),
 		discards: Array.from(ui.discardPile?.children || [])
 			.filter(c => c.name && !c.classList.contains("infohidden"))
 			.map(card),
@@ -104,6 +105,52 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	});
 	function log(kind, p, target, text = "", amount = 0) {
 		pending.push({ kind, from: seat(p), to: seat(target), text, amount, round: game.roundNumber || 0 });
+	}
+	// 改判时可能再次发起判定。只展示最内层已翻开的牌，结束后恢复外层。
+	const judgments = new Map();
+	function judgmentState() {
+		if (!judgments.size) return null;
+		const [e, { initial, ...data }] = [...judgments].at(-1);
+		const face = data.finished ? e.result.card : e.player.judging[0];
+		return face ? { ...data, face: card(face), changed: face !== initial } : null;
+	}
+	/**
+	 * 跟随本体 judge 的亮牌和定案两步，分别留出读牌时间，期间照常接受改判。
+	 * @param {GameEvent} e 判定事件
+	 * @param {{ state: "begin" | "end" }} stage 当前步骤的执行时机
+	 */
+	function judgeStep(e, { state: stage }) {
+		if (done || !seat(e.player)) return;
+		if (stage === "end") {
+			if ((e.finished || e.step === 1) && judgments.delete(e)) send({ type: "sync", ...state() });
+			return;
+		}
+		if (e.step === 0) {
+			// 首步同步翻牌后才进入本体的 delay，不能在翻牌前读取牌堆顶。
+			queueMicrotask(() => {
+				if (done || !e.dialog || !e.player.judging[0]) return;
+				judgments.set(e, { id: e.videoId, from: seat(e.player), title: plain(e.judgestr), initial: e.player.judging[0] });
+				send({ type: "sync", ...state() });
+				_status.pauseManager.setDelay(waitForDisplay(1400));
+			});
+			return;
+		}
+		const data = judgments.get(e);
+		if (!data || e.step !== 1) return;
+		// judge2 是本体决定「生效 / 失效」动画的回调。乐、兵、闪电的生效方向与 bool 相反。
+		// 仅在本次事件上转发一次，保留原返回值，不重复执行技能判定。
+		const judge2 = e.judge2;
+		e.judge2 = function (result) {
+			e.judge2 = judge2;
+			const effect = typeof judge2 === "function" ? judge2.call(this, result) : undefined;
+			data.finished = true;
+			if (typeof effect === "boolean") data.success = effect;
+			log("judge", e.player, null, data.title + " · " + tr(result.card));
+			Object.assign(pending.at(-1), { faces: [card(result.card)], success: data.success });
+			send({ type: "sync", ...state() });
+			_status.pauseManager.setDelay(waitForDisplay(1200));
+			return effect;
+		};
 	}
 	// 只在引擎已经公开拼点牌后建立记录，选牌中绝不把对手的暗牌发给其他座位。
 	const comparisons = new WeakMap();
@@ -181,8 +228,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			}
 			if (!busy) send({ type: "sync", ...state() });
 		}
-		if (stage !== (["link", "turnOver", "changeHp", "showCards", "draw", "judge", "gain"].includes(kind) ? "end" : "begin")) return;
-		if (kind === "judge" && !e.result?.card) return;
+		if (stage !== (["link", "turnOver", "changeHp", "showCards", "draw", "gain"].includes(kind) ? "end" : "begin")) return;
 		if (kind === "draw" && (!e.result?.length || e.cancelled)) return;
 		if (kind === "gainPlayerCard") {
 			const parent = e.getParent();
@@ -216,6 +262,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		else if (kind === "useCard" || kind === "respond") {
 			log(kind, e.player, kind === "useCard" ? e.targets?.[0] : null, tr(e.card));
 			if (e.card?.name) pending.at(-1).played = card(e.card);
+			// 鬼才等打出的牌会成为新的判定牌，由判定区展示一次。
+			if (kind === "respond" && e.highlight && judgments.has(e.getParent("judge"))) pending.at(-1).rejudge = true;
 			if (kind === "useCard" && e.targets?.length) pending.at(-1).targets = e.targets.map(seat).filter(Boolean);
 			if (kind === "useCard" && e.card?.name) {
 				const play = pending.at(-1);
@@ -230,10 +278,6 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			if (kind === "logSkillBegin" && e.log_event?.name === "useSkill" && e.log_event.skill === e.skill && !info.direct && info.log !== false) return;
 			log("useSkill", e.player, e.targets?.[0], tr(e.skill));
 			if (e.targets?.length) pending.at(-1).targets = e.targets.map(seat).filter(Boolean);
-		} else if (kind === "judge") {
-			log(kind, e.player, null, plain(e.judgestr) + " · " + tr(e.result.card));
-			pending.at(-1).faces = [card(e.result.card)];
-			pending.at(-1).success = e.result.bool;
 		} else if ((kind === "showCards" || kind === "discard") && e.cards?.length && !e.blank && e.visible !== false) {
 			const visible = e.cards.filter(c => !e.hiddencards?.includes(c) && !e.hiddenCards?.includes(c));
 			if (!visible.length) return;
@@ -748,7 +792,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			}
 		}
 		for (const key of ["wuguContentBefore", "wuguContentAfter"]) game.globalEventHandlers.pushHandler(key, harvestStep);
-		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "changeHp", "die", "dying", "useSkill", "logSkillBegin", "gainPlayerCard", "judge", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
+		game.globalEventHandlers.pushHandler("judge", judgeStep);
+		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "changeHp", "die", "dying", "useSkill", "logSkillBegin", "gainPlayerCard", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
 		for (const key of ["chooseToCompare", "chooseToCompareMultiple", "chooseToCompareMeanwhile"]) game.globalEventHandlers.pushHandler(key, compareStep);
 		for (const [name, label] of Object.entries({ phaseZhunbei: "准备", phaseJudge: "判定", phaseDraw: "摸牌", phaseUse: "出牌", phaseDiscard: "弃牌", phaseJieshu: "结束" })) {
 			game.globalEventHandlers.pushHandler(name, (_event, { state: stage }) => {

@@ -333,14 +333,24 @@ body {
 		sans-serif;
 	pointer-events: none;
 }
-#arena .pd-skill {
+#arena .pd-notices {
 	position: absolute;
 	left: 50%;
-	top: calc(50% - 126px);
+	bottom: calc(50% + 94px);
 	transform: translateX(-50%);
-	padding: 6px 16px;
 	max-width: 65%;
 	width: max-content;
+	display: flex;
+	flex-direction: column-reverse;
+	align-items: center;
+	gap: 5px;
+	pointer-events: none;
+	z-index: 18;
+}
+#arena .pd-skill,
+#arena .pd-judgment {
+	position: relative;
+	padding: 6px 16px;
 	border-radius: 8px;
 	background: #211207e8;
 	color: #ffda88;
@@ -349,8 +359,43 @@ body {
 		19px/1.45 "Microsoft YaHei",
 		sans-serif;
 	text-align: center;
-	pointer-events: none;
-	z-index: 18;
+	overflow-wrap: anywhere;
+}
+#arena.pd-judging {
+	--judge-lift: max(0px, 278px - 50vh);
+}
+#arena.pd-judging .pd-notices {
+	bottom: calc(50% + 96px + var(--judge-lift));
+	transition: none;
+}
+#arena.pd-judging > .pd-judge-card {
+	margin-top: calc(-1 * var(--judge-lift));
+}
+#arena .pd-notices > .pd-status {
+	top: calc(100% + 166px);
+	bottom: auto;
+	max-width: 65vw;
+	font-size: 16px;
+}
+/* 矮屏的判定牌下方是确认按钮和手牌，把改判提示收进上方标题区。 */
+@media (max-height: 740px) {
+	#arena .pd-notices > .pd-status {
+		position: relative;
+		inset: auto;
+		transform: none;
+		max-width: 100%;
+		background: #211207e8;
+	}
+}
+#arena .pd-judgment {
+	font-family: "xinwei", "KaiTi", serif;
+	color: #fff3cd;
+}
+#arena .pd-judgment[data-effect="true"] {
+	color: #adf7ab;
+}
+#arena .pd-judgment[data-effect="false"] {
+	color: #ffb4a1;
 }
 #arena .pd-skill:empty {
 	display: none;
@@ -382,6 +427,11 @@ body {
 @media (max-height: 540px) {
 	#arena:not(.choose-character) #control:not(.controloverflow) {
 		bottom: 135px !important;
+	}
+}
+@media (max-height: 740px) {
+	#arena.pd-judging #control:not(.controloverflow) {
+		bottom: 174px !important;
 	}
 }
 #arena #control:not(.controloverflow) > .control {

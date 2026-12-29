@@ -315,6 +315,8 @@ function cancelChoice() {
 }
 async function playChoice(event, g, choice) {
 	const { moves, ticket } = g;
+	// 判定保留牌桌上的指向提示，避免居中的重复提示遮住牌面。
+	const prompt = g.judgment ? "" : clean(g.prompt) || undefined;
 	let index;
 	if (g.event === "chooseCharacter") {
 		draft(
@@ -325,7 +327,7 @@ async function playChoice(event, g, choice) {
 		const { links } = await choice.child.forResult();
 		index = moves.findIndex(m => m.key === links?.[0]);
 	} else if (g.online === "chooseBool") {
-		choice.child = game.me.chooseBool({ prompt: clean(g.prompt || "是否发动？") });
+		choice.child = game.me.chooseBool({ prompt: prompt ?? "是否发动？" });
 		const { bool } = await choice.child.forResult();
 		index = moves.findIndex(m => m.kind === (bool ? "ok" : "cancel"));
 	} else if (g.single === "button") {
@@ -348,7 +350,7 @@ async function playChoice(event, g, choice) {
 			nodes.set(node, i);
 			action(node, m, i);
 		}
-		const options = { forced: cancel < 0, prompt: clean(g.prompt) };
+		const options = { forced: cancel < 0, prompt };
 		choice.child = g.single === "card" ? game.me.chooseCard({ ...options, position: "he", selectCard: 1, filterCard: node => nodes.has(node) }) : game.me.chooseTarget({ ...options, selectTarget: 1, filterTarget: (card, source, target) => nodes.has(target) });
 		const result = await choice.child.forResult();
 		index = result.bool ? nodes.get(g.single === "card" ? result.cards[0] : result.targets[0]) : cancel;
@@ -444,14 +446,57 @@ function bubble(n, text, seq) {
 		Math.min(7500, 2900 + text.length * 70)
 	);
 }
+let judgment;
+function clearJudgment() {
+	if (!judgment) return;
+	judgment.node.classList.remove("thrownhighlight");
+	judgment.node.delete();
+	judgment.label.remove();
+	ui.arena.appendChild(statusLine);
+	ui.arena.classList.remove("pd-judging");
+	if (!duel) ui.arena.classList.remove("thrownhighlight");
+	judgment = null;
+}
+// 沿用本体判定的无来源亮牌和高亮。标题独立于操作对话框，改判时不会顶掉选牌窗口。
+function showJudgment(data) {
+	if (!data || !lib.card[data.face.name]) return clearJudgment();
+	const p = player(data.from);
+	if (judgment?.id !== data.id) {
+		clearJudgment();
+		const label = ui.create.div(".pd-judgment");
+		skillLine.parentNode.prepend(statusLine, label);
+		judgment = { id: data.id, label };
+		ui.arena.classList.add("thrownhighlight", "pd-judging");
+	}
+	if (judgment.face !== data.face.label) {
+		if (judgment.node) {
+			judgment.node.classList.remove("thrownhighlight");
+			judgment.node.delete();
+		}
+		judgment.node = p.$throwordered(makeCard(data.face).copy("thrownhighlight"), true);
+		judgment.node.classList.add("pd-judge-card");
+		judgment.node.fixed = true;
+		judgment.face = data.face.label;
+	}
+	if (judgment.finished) return;
+	const who = data.from + "号 " + state.game.board[data.from - 1].short;
+	judgment.label.textContent = who + "的" + clean(data.title) + "判定" + (data.changed ? "（改判）" : "");
+	if (!data.finished) return;
+	judgment.finished = true;
+	if (typeof data.success === "boolean") {
+		p.tryJudgeAnimate(data.success);
+		judgment.label.dataset.effect = String(data.success);
+		judgment.label.textContent += data.success ? " · 生效" : " · 失效";
+	}
+}
 let duel, duelTimer, changeTimer;
 function clearDuel() {
 	clearTimeout(changeTimer);
 	clearTimeout(duelTimer);
 	if (!duel) return;
 	duel.label.remove();
-	for (const node of ui.arena.querySelectorAll(":scope > .card.thrownhighlight")) node.remove();
-	ui.arena.classList.remove("thrownhighlight");
+	for (const node of ui.arena.querySelectorAll(":scope > .card.thrownhighlight:not(.pd-judge-card)")) node.remove();
+	if (!judgment) ui.arena.classList.remove("thrownhighlight");
 	duel = null;
 }
 function compare(e) {
@@ -476,7 +521,7 @@ function compare(e) {
 	changeTimer = setTimeout(
 		() => {
 			if (duel?.id !== e.id) return;
-			const nodes = ui.arena.querySelectorAll(":scope > .card.thrownhighlight");
+			const nodes = ui.arena.querySelectorAll(":scope > .card.thrownhighlight:not(.pd-judge-card)");
 			[e.left, e.right].forEach((c, i) => {
 				let node = nodes[i];
 				if (!node) return;
@@ -560,7 +605,7 @@ function events(g) {
 		if (e.seq <= lastSeq) continue;
 		const recent = !initial || (e.seq >= log.at(-1).seq - 1 && Date.now() - e.at < 4500);
 		lastSeq = e.seq;
-		if (!recent || !e.from) continue;
+		if (!recent || !e.from || e.kind === "judge") continue;
 		const p = player(e.from);
 		if (e.kind.startsWith("compare")) {
 			if (!initial || g.comparison?.id === e.id || e.kind === "compareResult") compare(e);
@@ -573,7 +618,7 @@ function events(g) {
 		}
 		if (e.played?.name && lib.card[e.played.name]) {
 			if (e.playId) showPlay(e);
-			else p.$throw(makeCard(e.played), 1800, false, false, false);
+			else if (!e.rejudge) p.$throw(makeCard(e.played), 1800, false, false, false);
 			if (e.kind === "respond") p.popup("打出" + get.translation(e.played.name));
 			else if (e.kind === "useCard") {
 				for (const target of e.targets || [e.to]) if (target && target !== e.from) p.line(player(target), "green");
@@ -598,8 +643,7 @@ function events(g) {
 		else if (e.kind !== "harvest" && e.faces?.length) {
 			const cards = e.faces.filter(c => lib.card[c.name]).map(c => makeCard(c));
 			if (!e.held && !duel && cards.length) p.$throw(cards, 1700, false, false, false);
-			if (e.kind === "judge") p.popup(e.success == null ? "判定" : e.success ? "判定成功" : "判定失败");
-			else if (e.kind === "showCards") p.popup("展示");
+			if (e.kind === "showCards") p.popup("展示");
 		} else if (e.kind === "dying") p.popup("濒死");
 		else if (e.kind === "die") {
 			p.popup("阵亡");
@@ -629,6 +673,7 @@ function render(data) {
 	if (!g?.board) return;
 	const focus = (state.watch ? state.view : state.seat) || 1;
 	if (focus !== layoutSeat) {
+		clearJudgment();
 		clearDuel();
 		clearHarvest();
 		layoutSeat = focus;
@@ -655,6 +700,7 @@ function render(data) {
 	phaseLine.textContent = g.report ? "" : (state.watch ? (state.view ? state.view + "号视角" : "全身份观战") + "　" : "") + state.format.name + "　" + (g.round ? "第" + g.round + "轮　" + (g.phaseName ? g.phaseName + "阶段　" : "") + "牌堆 " + g.left : "选将中");
 	events(g);
 	settleCards(g);
+	showJudgment(g.judgment);
 }
 function inspectPlayer(event) {
 	// 标记身份优先于目标点选。交给原生菜单改徽标，不上报给牌局。
@@ -763,7 +809,7 @@ function setup() {
 	});
 	window.addEventListener("resize", () => requestAnimationFrame(() => ui.updatehl()));
 	statusLine = ui.create.div(".pd-status", ui.arena);
-	skillLine = ui.create.div(".pd-skill", ui.arena);
+	skillLine = ui.create.div(".pd-skill", ui.create.div(".pd-notices", ui.arena));
 	phaseLine = ui.create.div(".pd-phase", ui.window);
 	window.addEventListener("click", inspectPlayer, true);
 	window.addEventListener(

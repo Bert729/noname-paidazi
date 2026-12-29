@@ -23,6 +23,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			.trim()
 			.slice(0, 230);
 	const tr = x => (x ? plain(get.translation(x)) : "");
+	const groupName = group => (group && group !== "unknown" ? tr(lib.translate[group + "2"] ? group + "2" : group) : "");
 	const referenceNames = new Map(Object.values(table).flatMap(group => Object.entries(group).map(([name, id]) => [id, name])));
 	const title = id => (contest && referenceNames.get(id)) || tr(id);
 	// 公开的技能规则保留全文，不套用操作标题的 230 字上限。
@@ -38,6 +39,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			hero: p.name || "",
 			name: p.name ? title(p.name) : "",
 			group: p.group,
+			groupName: p.name && p.name !== "unknown" ? groupName(p.group) : "",
 			sex: p.sex,
 			short: p.name ? tr(p.name) : "",
 			armor: p.hujia || 0,
@@ -460,6 +462,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const unused = [...new Set(pool.map(family))].filter(id => id !== family(lock?.hero));
 		const choices = id => [id, alternate[id]].filter(x => idsOK.has(x));
 		const fixed = p => lock?.hero && lock.seat === seat(p);
+		const groups = ["wei", "shu", "wu", "qun"];
 		const candidate = id => ({ kind: "hero", key: id, label: title(id), info: lib.character[id].skills.map(skill => skillText(skill)).join(" / "), profile: profile(id) });
 		const ask = async (p, group) => {
 			const options = fixed(p) ? [lock.hero] : group.flatMap(choices);
@@ -467,28 +470,36 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			if (automated.has(seat(p))) {
 				await waitForDisplay(800);
 				const id = fixed(p) ? lock.hero : options.randomGet();
-				return { p, id, faction: lib.character[id].group === "shen" ? ["wei", "shu", "wu", "qun"].randomGet() : null };
+				return { p, id, faction: lib.character[id].group === "shen" ? groups.randomGet() : null };
 			}
 			const moves = options.map(candidate);
 			const index = await requestChoice(p, { event: "chooseCharacter", prompt: "请选择武将", moves });
 			const id = options[index] || options[0];
 			let faction;
 			if (lib.character[id].group === "shen") {
-				const groups = ["wei", "shu", "wu", "qun"];
-				const at = await requestChoice(p, { event: "chooseControl", prompt: "选择势力", moves: groups.map(k => ({ kind: "control", key: k, label: tr(k) })) });
+				const lord = mode === "identity" && game.zhu !== p ? game.zhu : null;
+				const at = await requestChoice(p, {
+					event: "chooseControl",
+					prompt: "为" + title(id) + "选择势力",
+					skill: (lord?.name && lord.name !== "unknown" ? "主公" + title(lord.name) + "属" + groupName(lord.group) + "。" : "") + (mode === "identity" ? "势力影响主公技，不改变身份。" : "涉及势力的技能按所选势力结算，敌友关系不变。"),
+					moves: groups.map(k => ({ kind: "control", key: k, label: groupName(k) })),
+				});
 				faction = groups[at] || "shu";
 			}
 			return { p, id, faction };
 		};
-		const revealPick = ({ p, id, faction }) => {
-			unused.remove(family(id));
-			p.init(id);
-			if (p === game.zhu && (mode === "identity" || (mode === "doudizhu" && !p.isInitFilter("noZhuHp")))) {
-				p.maxHp++;
-				p.hp++;
-				p.update();
+		const revealPicks = async picks => {
+			for (const { p, id } of picks) {
+				unused.remove(family(id));
+				p.init(id);
+				if (p === game.zhu && (mode === "identity" || (mode === "doudizhu" && !p.isInitFilter("noZhuHp")))) {
+					p.maxHp++;
+					p.hp++;
+					p.update();
+				}
 			}
-			if (faction) p.changeGroup(faction, false, false);
+			// 同批暗选全部完成后才亮将，等势力变更结算完再同步给其他座位。
+			for (const { p, faction } of picks) if (faction) await p.changeGroup(faction, false, "nobroadcast");
 		};
 		if (mode !== "identity") {
 			const available = unused.filter(id => !only.includes(id)).randomSort();
@@ -526,7 +537,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				}
 			}
 			const picks = await Promise.all(seats.map((p, i) => ask(p, hands[i])));
-			for (const pick of picks) revealPick(pick);
+			await revealPicks(picks);
 			_status.characterlist = unused.filter(id => !only.includes(id)).flatMap(choices);
 			log("start", first, null, format.roles[position(first)] + "先行");
 			await send({ type: "sync", ...state() });
@@ -560,7 +571,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			const remainingLords = lords.filter(id => !first.includes(id));
 			lordGroup = first.concat(ordinary, remainingLords).slice(0, draftCounts[0]);
 		} else lordGroup = first.concat(ordinary.slice(0, contest ? 10 - first.length : 3));
-		revealPick(await ask(game.zhu, lordGroup));
+		await revealPicks([await ask(game.zhu, lordGroup)]);
 		const others = seats.slice(1);
 		const contestCounts = { fan: 7, zhong: 8, nei: 9 };
 		const quotas = others.map((p, i) => (contest ? contestCounts[p.identity] : (draftCounts[i + 1] ?? 5)));
@@ -572,7 +583,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			}
 		}
 		const picked = await Promise.all(others.map((p, i) => ask(p, hands[i])));
-		for (const choice of picked) revealPick(choice);
+		await revealPicks(picked);
 		_status.characterlist = unused.flatMap(choices);
 		log("start", game.zhu);
 		await send({ type: "sync", ...state() });

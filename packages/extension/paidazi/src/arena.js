@@ -101,7 +101,14 @@ function displayPlayer(data) {
 		p.classList.toggle("dead", data.dead);
 		p.classList.toggle("glow_phase", data.n === state.game.turn && !data.dead);
 		if (!p.pdMarks) p.pdMarks = ui.create.div(".pd-marks", p);
-		p.pdMarks.textContent = data.marks.map(mark => mark.replace(/^([潮策] \d+)（.*）$/, "$1")).join("　");
+		const marks = data.marks.map(mark => mark.replace(/^([潮策] \d+)（.*）$/, "$1"));
+		if (data.groupName && lib.character[data.hero]?.group === "shen") marks.unshift(data.groupName);
+		const stamp = marks.join("\n");
+		if (p.pdMarks.dataset.marks !== stamp) {
+			p.pdMarks.dataset.marks = stamp;
+			p.pdMarks.replaceChildren();
+			for (const mark of marks) ui.create.div(".pd-mark", p.pdMarks).textContent = mark;
+		}
 	}
 	const role = state.game.all?.[data.n - 1]?.role || data.role || (data.n === layoutSeat ? state.game.role : "");
 	p.identity = role || "cai";
@@ -365,7 +372,8 @@ async function playChoice(event, g, choice) {
 			lib.translate[id] = clean(m.label);
 			return id;
 		});
-		choice.child = game.me.chooseControl({ controls: labels, prompt: g.event === "bid" ? undefined : clean(g.prompt) });
+		if (g.drafting) ui.arena.classList.add("choose-character");
+		choice.child = game.me.chooseControl({ controls: labels, prompt: g.event === "bid" ? undefined : prompt, prompt2: g.drafting ? clean(g.skill) : undefined, centerprompt2: true });
 		const result = await choice.child.forResult();
 		index = labels.indexOf(result.control);
 	} else {
@@ -691,7 +699,7 @@ function render(data) {
 	choices(g);
 	const seat = state.roster[g.acting - 1];
 	const waiting = g.drafting && !g.acting ? (g.waiting?.length ? "等待 " + g.waiting.length + " 人选将，选齐后亮将" : "正在分配武将") : seat ? seat.name + (!seat.connected && !seat.bot && !seat.auto && (g.drafting || !state.ai) ? " 等待重连…" : seat.bot || seat.auto || !seat.connected ? " 正在思考…" : " 正在操作…") : "";
-	statusLine.textContent = g.report ? g.report.summary : activeDialog || (bounty && (!g.ticket || g.moves?.some(m => m.info?.harvestIndex != null))) ? "" : g.ticket ? [g.prompt, g.skill].filter(Boolean).join("　") : g.paused ? "已暂停" : waiting;
+	statusLine.textContent = g.report ? g.report.summary : activeDialog || (g.ticket && g.drafting) || (bounty && (!g.ticket || g.moves?.some(m => m.info?.harvestIndex != null))) ? "" : g.ticket ? [g.prompt, g.skill].filter(Boolean).join("　") : g.paused ? "已暂停" : waiting;
 	ui.arena.dataset.ticket = String(g.ticket || "");
 	if (lastTurn !== g.turn) {
 		lastTurn = g.turn;

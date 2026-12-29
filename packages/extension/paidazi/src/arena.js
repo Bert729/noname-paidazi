@@ -6,6 +6,7 @@ const notify = (type, data = {}) => parent.postMessage({ type, ...data }, locati
 const clean = s => String(s ?? "").replace(/[<>]/g, "");
 let state, players, layoutSeat, lastSeq, currentTicket, activeDialog, statusLine, skillLine, phaseLine, systemKey, lastHand, lastTurn;
 const cardNodes = [],
+	muniuNodes = new Map(),
 	controls = [],
 	offered = new Set(),
 	bubbles = new Map();
@@ -117,13 +118,14 @@ function displayPlayer(data) {
 	p.classList.toggle("pd-thinking", state.game.acting === data.n || !!state.game.waiting?.includes(data.n));
 }
 function hand(g) {
-	const data = g.hand || g.all?.[layoutSeat - 1]?.hand || [];
-	const stamp = JSON.stringify([layoutSeat, data]);
+	const { hand: data = [], muniu = [] } = g.all?.[layoutSeat - 1] || g;
+	const stamp = JSON.stringify([layoutSeat, data, muniu]);
 	if (lastHand === stamp) return;
 	lastHand = stamp;
 	ui.handcards1.replaceChildren();
 	ui.handcards2.replaceChildren();
 	cardNodes.length = 0;
+	muniuNodes.clear();
 	for (const c of data) {
 		const node = makeCard(c, ui.handcards1, true);
 		if (c.yuezhen) {
@@ -133,7 +135,10 @@ function hand(g) {
 		node.classList.add("drawinghidden");
 		cardNodes.push(node);
 	}
-	ui.updatehl();
+	// 复用本体的特殊牌排布、橙色描边和木牛标签，不计入普通手牌。
+	for (const c of muniu) muniuNodes.set(c.index, makeCard(c, undefined, true));
+	if (muniuNodes.size) game.me.directgains([...muniuNodes.values()], false, "muniu");
+	else ui.updatehl();
 }
 function action(node, move, index) {
 	node.dataset.choice = String(index);
@@ -265,8 +270,8 @@ function showChoices(g) {
 			continue;
 		}
 		if (m.kind === "card") {
-			const where = m.info.zone;
-			const node = where === "h" ? cardNodes[m.info.index] : where === "e" ? equipped[m.info.index] : null;
+			const { zone, index } = m.info;
+			const node = zone === "h" ? cardNodes[index] : zone === "e" ? equipped[index] : zone === "s" ? muniuNodes.get(index) : null;
 			if (node) {
 				action(node, m, i);
 				continue;

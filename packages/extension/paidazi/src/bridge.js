@@ -30,6 +30,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	const card = c => ({ name: c.name, label: tr(c), type: get.type(c, "trick"), point: c.number, suit: c.suit, nature: c.nature });
 	const profile = id => ({ sex: lib.character[id]?.sex, group: lib.character[id]?.group, hp: lib.character[id]?.maxHp || lib.character[id]?.hp, short: tr(id) });
 	const hand = p => p.getCards("h").map(c => (c.hasGaintag("tao_yuezhen") ? { ...card(c), yuezhen: true } : card(c)));
+	// 木牛牌只发给持有者，保留特殊区原序号，避免与其他技能的特殊牌错位。
+	const muniu = p => p.getCards("s").flatMap((c, index) => (c.hasGaintag("muniu") ? [{ ...card(c), index }] : []));
 	function board(final = false) {
 		return seats.map(p => ({
 			n: seat(p),
@@ -58,6 +60,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			marks: Object.keys(p.marks || {})
 				.filter(k => lib.translate[k])
 				.map(k => {
+					if (k === "muniu_skill") return tr(k) + " " + p.countCards("s", c => c.hasGaintag("muniu"));
 					// 只展示已公开的“潮”和“策”，精策尚未揭开的手牌不属于“策”。
 					if (k === "tao_nongchao" || k === "tao_jingce") {
 						const cards = p.getExpansions(k);
@@ -91,7 +94,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		turn: seat(_status.currentPhase),
 		left: ui.cardPile?.childElementCount || 0,
 		events: pending.splice(0),
-		private: seats.map(p => ({ role: position(p), hand: hand(p), hiddenHero: p.name === "unknown" ? p.name1 : undefined })),
+		private: seats.map(p => ({ role: position(p), hand: hand(p), muniu: muniu(p), hiddenHero: p.name === "unknown" ? p.name1 : undefined })),
 	});
 	function log(kind, p, target, text = "", amount = 0) {
 		pending.push({ kind, from: seat(p), to: seat(target), text, amount, round: game.roundNumber || 0 });

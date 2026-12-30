@@ -45632,6 +45632,33 @@ const skills = {
 			},
 		},
 	},
+	spchongzhen: {
+		audio: "chongzhen",
+		trigger: { player: ["useCard", "respond"] },
+		filter(event, player) {
+			if (event.skill !== "ollongdan" || (event.card.name !== "sha" && event.card.name !== "shan")) {
+				return false;
+			}
+			const target = lib.skill.spchongzhen.logTarget(event, player);
+			return target?.isIn() && target.countGainableCards(player, "h") > 0;
+		},
+		logTarget(event, player) {
+			if (event.name === "respond") {
+				return event.source;
+			}
+			return event.card.name === "sha" ? event.targets?.[0] : event.respondTo?.[0];
+		},
+		check(event, player) {
+			return get.attitude(player, lib.skill.spchongzhen.logTarget(event, player)) <= 0;
+		},
+		async content(event, trigger, player) {
+			const target = lib.skill.spchongzhen.logTarget(trigger, player);
+			if (target?.isIn() && target.countGainableCards(player, "h")) {
+				await player.gainPlayerCard({ target, position: "h", forced: true });
+			}
+		},
+		ai: { combo: "ollongdan", mingzhi: false },
+	},
 	chongzhen: {
 		audio: 2,
 		audioname: ["huan_zhaoyun"],

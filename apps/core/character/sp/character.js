@@ -966,8 +966,8 @@ const characters = {
 	sp_zhaoyun: {
 		sex: "male",
 		group: "qun",
-		hp: 4,
-		skills: ["ollongdan", "chongzhen"],
+		hp: 3,
+		skills: ["ollongdan", "spchongzhen"],
 	},
 	liuxie: {
 		sex: "male",

@@ -17,6 +17,17 @@ function makeCard(c, parent, playable = false) {
 	const card = playable ? ui.create.card(parent) : ui.create.card(parent, "noclick", true);
 	card.init([c.suit || "none", c.point ?? 0, c.name, c.nature || undefined]);
 	card.title = [c.label, lib.translate[c.name + "_info"]].filter(Boolean).map(clean).join("\n");
+	if (c.tairanHp != null) {
+		card.addGaintag("tairan");
+		const note = "下个出牌阶段开始时，" + (c.tairanHp > 0 ? "你共失去" + c.tairanHp + "点体力，并" : "") + "弃置手中所有“泰然”牌。";
+		card.dataset.tairan = note;
+		card.title += "\n泰然：" + note;
+		lib.setHover(card, event => {
+			const dialog = ui.click.hoverplayer.call(card, event);
+			dialog?.addText(note);
+			return dialog;
+		});
+	}
 	return card;
 }
 function area(p, node, cards, isEquip) {
@@ -773,6 +784,11 @@ function openIntro(node, event) {
 		if (intro === dialog) intro = null;
 		onclose?.call(dialog);
 	};
+	if (node.dataset.tairan) {
+		dialog.addText(node.dataset.tairan);
+		lib.placePoppedDialog(dialog, event);
+		return;
+	}
 	const n = bySeat(node);
 	dialog.pdSeat = n;
 	if (!n) return;
@@ -923,7 +939,7 @@ function setup() {
 	window.addEventListener(
 		"contextmenu",
 		e => {
-			const candidate = e.target.closest(".pd-draft [data-choice], .pd-draft [data-preview]");
+			const candidate = e.target.closest(".pd-draft [data-choice], .pd-draft [data-preview], .handcards .card[data-tairan]");
 			const n = bySeat(e.target);
 			if (!candidate && !n) return;
 			e.preventDefault();

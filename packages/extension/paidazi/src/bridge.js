@@ -30,7 +30,14 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	const skillText = (id, player) => tr(id) + " · " + get.skillInfoTranslation(id, id === "tao_nongchao" ? player : undefined);
 	const card = c => ({ name: c.name, label: tr(c), type: get.type(c, "trick"), point: c.number, suit: c.suit, nature: c.nature });
 	const profile = id => ({ sex: lib.character[id]?.sex, group: lib.character[id]?.group, hp: lib.character[id]?.maxHp || lib.character[id]?.hp, short: tr(id) });
-	const hand = p => p.getCards("h").map(c => (c.hasGaintag("tao_yuezhen") ? { ...card(c), yuezhen: true } : card(c)));
+	const hand = p =>
+		p.getCards("h").map(c => {
+			const data = card(c);
+			if (c.hasGaintag("tao_yuezhen")) data.yuezhen = true;
+			// 只在持牌者的手牌快照中标出泰然牌。未回复体力时仍须弃牌。
+			if (c.hasGaintag("tairan")) data.tairanHp = p.storage.tairan2 || 0;
+			return data;
+		});
 	// 木牛牌只发给持有者，保留特殊区原序号，避免与其他技能的特殊牌错位。
 	const muniu = p => p.getCards("s").flatMap((c, index) => (c.hasGaintag("muniu") ? [{ ...card(c), index }] : []));
 	// 限定技也调用 awakenSkill。只记录已明置武将实际完成的觉醒，重置后可以再次提示。

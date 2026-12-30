@@ -8,7 +8,7 @@ import { poolVersion } from "../../../../apps/core/noname/init/poolUpdate.js";
 
 // 每种模式的第一项为默认入口，空字符串表示纯真人桌。
 export const formats = {
-	identity: { id: "identity", aiOptions: ["native", "configured"], name: "军争八人", size: 8, roles: { zhu: "主公", fan: "反贼", zhong: "忠臣", nei: "内奸" }, hint: "主公先选，其余七人同时暗选。" },
+	identity: { id: "identity", aiOptions: ["native", "configured"], name: "军争八人", size: 8, roles: { zhu: "主公", fan: "反贼", zhong: "忠臣", nei: "内奸" }, hint: "真人局每局随机排座。主公先选，其余七人同时暗选。" },
 	doudizhu: { id: "doudizhu", aiOptions: ["", "native"], name: "斗地主", size: 3, roles: { zhu: "地主", fan: "农民" }, hint: "欢乐斗地主 · 看将叫地主，地主最多增加三个候选位，获得飞扬和跋扈。" },
 	versus: { id: "versus", aiOptions: ["", "native"], name: "2v2", size: 4, roles: { red: "红方", blue: "蓝方" }, hint: "一四对二三 · 首位首轮少摸一张，四号位起手多一张。" },
 	single: { id: "single", aiOptions: [""], name: "单挑 SOLO", size: 2, roles: { zhu: "先手", fan: "后手" }, hint: "点将单挑 · 随机先手，双方各选一将，同时亮将，一局定胜负。" },

@@ -13,12 +13,20 @@ export class Match {
 		// 大厅席位用于重连和房主权限。2v2 仅允许轮转半圈，保持大厅中的一四、二三分组。
 		const pinned = options.lock;
 		const candidates = room.roster.map((_, i) => i).filter(i => !pinned?.role || (pinned.role === "zhu") === (i === pinned.seat - 1));
-		this.offset = take(this.format.id === "versus" ? [0, 2] : candidates);
+		const offset = take(this.format.id === "versus" ? [0, 2] : candidates);
+		this.seatOrder = room.roster.map((_, i) => (i + offset) % this.format.size);
+		if (this.format.id === "identity" && !room.watch) {
+			// 主公已随机落在 1 号。将剩余真人与 AI 一起洗牌，避免保留大厅的相邻关系。
+			for (let i = this.seatOrder.length - 1; i > 1; i--) {
+				const j = 1 + Math.floor(Math.random() * i);
+				[this.seatOrder[i], this.seatOrder[j]] = [this.seatOrder[j], this.seatOrder[i]];
+			}
+		}
 		this.drafting = true;
 		const humans = this.roster.flatMap((s, i) => (s.bot ? [] : [i + 1]));
 		this.options = { ...options, humans, speed: room.config.nativeSpeed, bots: this.botSeats(), lock: pinned && { ...pinned, seat: this.seat(pinned.seat - 1) } };
 		if (this.format.id === "identity" && !options.contest) {
-			// 随机轮转后才知道谁是主公。按玩家带入单人设置，避免套到原座号上。
+			// 按玩家带入单人设置，避免套到原座号上。
 			this.options.draftCounts = this.roster.map((s, i) => s.draftCount ?? (i === 0 ? room.draft.lord : room.draft.others));
 		}
 		this.tickets = new Map();
@@ -41,13 +49,13 @@ export class Match {
 		this.stats = this.roster.map((s, i) => ({ seat: i + 1, name: s.name, damage: 0, taken: 0, heal: 0, skills: 0, turns: 0, life: 0 }));
 	}
 	seat(lobbyIndex) {
-		return lobbyIndex < 0 ? 0 : ((lobbyIndex - this.offset + this.format.size) % this.format.size) + 1;
+		return this.seatOrder.indexOf(lobbyIndex) + 1;
 	}
 	lobby(n) {
-		return (n - 1 + this.offset) % this.format.size;
+		return this.seatOrder[n - 1];
 	}
 	get roster() {
-		return this.room.roster.slice(this.offset).concat(this.room.roster.slice(0, this.offset));
+		return this.seatOrder.map(index => this.room.roster[index]);
 	}
 	botSeats() {
 		if (!this.room.ai) return [];

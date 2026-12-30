@@ -80,7 +80,7 @@ function eventSummary(e) {
 	const when = round + "轮 ";
 	if (kind === "useCard") return when + who + (at ? "对" + at : "") + "使用" + text;
 	if (kind === "respond") return when + who + "打出" + text;
-	if (kind === "damage") return when + (from === to ? at + "受到" : who + "对" + at + "造成") + amount + "点" + (nature || "") + "伤害";
+	if (kind === "damage") return when + (!from || from === to ? at + "受到" + (text === "闪电" ? "闪电造成的" : "") : who + "对" + at + "造成") + amount + "点" + (nature || "") + "伤害";
 	if (kind === "loseHp") return when + who + "失去" + amount + "点体力";
 	if (kind === "recover") return when + who + "令" + at + "回复" + amount + "点体力";
 	if (kind === "die") return when + who + (to ? "被" + at + "击杀" : e.cause === "loseHp" ? "失去体力阵亡，无击杀者" : "阵亡");

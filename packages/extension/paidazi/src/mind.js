@@ -18,6 +18,8 @@ export function learn(m, e, board) {
 	const lord = board.find(x => x.role === "zhu")?.n;
 	m.recent.push(e);
 	if (m.recent.length > 16) m.recent.shift();
+	// 桃园结义给全桌回血，不把每位受益者都记成主动救援的对象。
+	if (e.kind === "recover" && e.recovery === "group") return;
 	// 只记公开的单目标用牌与实际回复。群攻、响应、铁索传伤都不能当成主动点主。
 	if (lord && e.from && e.from !== lord && e.to === lord) {
 		const single = e.kind === "useCard" && e.targets?.length === 1 && ["sha", "juedou", "huogong", "guohe", "shunshou", "lebu", "bingliang"].includes(e.played?.name);
@@ -41,6 +43,13 @@ export function learn(m, e, board) {
 	const v = m.votes;
 	const attack = e.kind === "damage" || (e.kind === "useCard" && /杀|决斗|过河拆桥|顺手牵羊|乐不思蜀/.test(e.text));
 	if (!e.from || !e.to || e.from === e.to || (!attack && e.kind !== "recover")) return;
+	// 四反明置后，只要还有第三人，救濒死主公也是内奸的胜利条件。保留公开记录，不重复算作表忠和私人恩情。
+	const lateHeal = e.kind === "recover" && e.to === lord && board.length === 8 && board.filter(p => !p.dead).length > 2 && board.filter(p => p.dead && p.role === "fan").length === 4;
+	if (lateHeal) {
+		const last = m.history.findLast(t => t !== e && ((t.kind === "dying" && t.from === lord) || (t.kind === "recover" && t.to === lord)));
+		if (last?.kind !== "dying") v[e.from] = (v[e.from] || 0) - 0.25;
+		return;
+	}
 	const amount = attack ? (e.kind === "damage" ? 1 : 0.55) : -1;
 	if (e.to === m.seat) m.grudge[e.from] = (m.grudge[e.from] || 0) + amount;
 	const sign = e.to === lord ? 2 : board[e.to - 1]?.role === "fan" ? -1 : Math.max(-1, Math.min(1, -(v[e.to] || 0) * 0.5));

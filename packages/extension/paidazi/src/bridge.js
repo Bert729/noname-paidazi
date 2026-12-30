@@ -58,6 +58,14 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			}
 		}
 	}
+	function markKeys(p) {
+		const keys = Object.keys(p.marks || {});
+		// 急袭用掉最后一张田时引擎会移除标记，明置的屯田武将仍需看到零张。
+		if (p.name && p.name !== "unknown" && !p.isDead() && (p.hasSkill("tuntian") || p.hasSkill("oltuntian"))) {
+			return ["tuntian", ...keys.filter(k => k !== "tuntian" && k !== "oltuntian")];
+		}
+		return keys;
+	}
 	function board(final = false) {
 		collectAwakenings();
 		return seats.map(p => ({
@@ -86,10 +94,12 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			get skills() {
 				return this.skillIds.map(id => skillText(id, p));
 			},
-			marks: Object.keys(p.marks || {})
+			marks: markKeys(p)
 				.filter(k => lib.translate[k])
 				.map(k => {
 					if (k === "muniu_skill") return tr(k) + " " + p.countCards("s", c => c.hasGaintag("muniu"));
+					// 两版屯田和急袭共用同一组扩展牌，countMark 读不到张数。
+					if (k === "tuntian" || k === "oltuntian") return "田 " + p.getExpansions("tuntian").length;
 					// 只展示已公开的“潮”和“策”，精策尚未揭开的手牌不属于“策”。
 					if (k === "tao_nongchao" || k === "tao_jingce") {
 						const cards = p.getExpansions(k);
@@ -170,6 +180,19 @@ export default async function preload({ lib, game, get, ui, _status }) {
 	});
 	function log(kind, p, target, text = "", amount = 0) {
 		pending.push({ kind, from: seat(p), to: seat(target), text, amount, round: game.roundNumber || 0 });
+	}
+	// 顺手、借刀、盗书也会播放给牌动画。只追到本次移牌的直接原因，不能借用外层锦囊或上一次出牌的意图。
+	function transferReason(e) {
+		let action = e.getParent(1, true);
+		const taken = action?.name === "gainPlayerCard";
+		while (action && ["gainPlayerCard", "chooseToGive", "give", "gainMultiple", "loseAsync"].includes(action.name)) action = action.getParent(1, true);
+		const cause = action?.name === "useSkill" ? action.skill : action?.name;
+		if (cause === "jiedao") return { transfer: "forced", cause };
+		if (cause === "daoshu") return { transfer: taken ? "take" : "return", cause };
+		if (cause === "shunshou") return { transfer: "take", cause };
+		if (taken) return { transfer: "take" };
+		if (["mingjian", "remingjian", "qingjian", "new_qingjian", "xinqingjian", "reliangying", "liangying", "rende", "rerende", "yiji", "reyiji", "xiantu", "rexiantu", "mizhao", "kaikang"].includes(cause) && action.player === e.source) return { transfer: "gift", cause };
+		return { transfer: "unknown" };
 	}
 	// 改判时可能再次发起判定。只展示最内层已翻开的牌，结束后恢复外层。
 	const judgments = new Map();
@@ -329,7 +352,14 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			if (e.changedHp == null || cause.player !== e.player || !(cause.num > 0)) return;
 			if (cause.name === "loseHp" && e.num < 0) log("loseHp", e.player, null, "", -e.num);
 			else if (cause.name === "damage" || cause.name === "recover") {
-				log(cause.name, cause.source || e.player, e.player, "", cause.num);
+				// 无来源的雷伤和铁索传导均不计入受伤者的输出。明确有来源的自伤仍保留。
+				const source = cause.source || (cause.name === "recover" ? e.player : null);
+				const lightning = !source && cause.nature === "thunder" && (cause.card?.name === "shandian" || cause.getParent("shandian", true));
+				log(cause.name, source, e.player, lightning ? "闪电" : "", cause.num);
+				if (cause.name === "recover") {
+					const group = cause.getParent()?.name === "taoyuan" || cause.card?.name === "taoyuan";
+					pending.at(-1).recovery = group ? "group" : e.originalHp <= 0 && e.player.hp > 0 ? "rescue" : "heal";
+				}
 				if (cause.nature) pending.at(-1).nature = cause.nature;
 				if (e.hujia) pending.at(-1).armor = e.hujia;
 			}
@@ -343,8 +373,10 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			const parent = e.getParent();
 			const reward = mode === "identity" && parent.name === "die" && parent.source === e.player && parent.player?.identity === "fan";
 			log(kind, e.player, null, reward ? "击杀反贼" : "", e.result.length);
-		} else if (kind === "gain") log("give", e.source, e.player, "", e.cards.length);
-		else if (kind === "useCard" || kind === "respond") {
+		} else if (kind === "gain") {
+			log("give", e.source, e.player, "", e.cards.length);
+			Object.assign(pending.at(-1), transferReason(e));
+		} else if (kind === "useCard" || kind === "respond") {
 			log(kind, e.player, kind === "useCard" ? e.targets?.[0] : null, tr(e.card));
 			if (e.card?.name) pending.at(-1).played = card(e.card);
 			// 鬼才等打出的牌会成为新的判定牌，由判定区展示一次。
@@ -865,10 +897,17 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		return offer;
 	}
 	async function tick() {
-		if (done || busy || direct || !seats.length || !_status.paused || _status.over) return;
+		if (done || busy || direct || !seats.length || _status.over) return;
 		const e = _status.event,
-			p = e?.player;
-		if (!seat(p)) return;
+			p = e?.player,
+			n = seat(p);
+		if (!n) return;
+		// 切议等只读看牌用独立 Promise 等确认，不会设置 paused。仅确认模型席的单按钮，不读或广播牌面。
+		if (e.name === "viewCards" && !native && !humans.includes(n) && !automated.has(n) && e.choosing && e.dialog?.isConnected && ui.confirm?.str === "o" && ui.confirm.firstChild?.link === "ok" && typeof ui.confirm.custom === "function") {
+			ui.confirm.firstChild.click();
+			return;
+		}
+		if (!_status.paused) return;
 		const { list, run, skip } = legal(e, p);
 		if (skip) return skip();
 		if (!list.length) {

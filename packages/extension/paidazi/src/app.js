@@ -338,7 +338,7 @@ let observerSeat = 0,
 	observerFilter = 0,
 	observerRound = -1,
 	observerLimit = 36;
-const traceSource = t => (t.via === "模型" ? 0 : t.fallback ? 1 : 2);
+const traceSource = t => (t.via === "决策层" || t.source === "决策层" ? 3 : t.via === "模型" ? 0 : t.fallback ? 1 : 2);
 const roundLabel = n => (n ? "第 " + Number(n) + " 轮" : "选将");
 function observerReset() {
 	observerSeat = 0;
@@ -357,7 +357,7 @@ function observerEntry(t, g) {
 		.join("");
 	const title = (t.card ? t.card + " → " : "") + (t.selected?.includes(t.index) ? "撤销 " : "") + t.action;
 	const fallback = t.fallback === "预算保护，转本地" ? "预计超过本局预算，未发出请求" : t.fallback;
-	const sourceName = source === 0 ? (t.source || t.model || "模型") + (t.bundled ? " · 随出牌指定" : t.ms ? " · " + Number(t.ms) + " ms" : "") : source === 1 ? "回退到本地" : "本地规则";
+	const sourceName = source === 0 || source === 3 ? (t.source || t.model || "模型") + (t.policy ? " · " + t.policy : "") + (t.bundled ? " · 随出牌指定" : t.ms ? " · " + Number(t.ms) + " ms" : "") : source === 1 ? "回退到本地" : "本地规则";
 	const candidates = t.options
 		?.map((label, i) => {
 			const text = i + "　" + (t.selected?.includes(i) ? "撤销 " : "") + esc(label);
@@ -403,13 +403,13 @@ function showObserver(g) {
 	const scoped = all.filter(t => (!focus || t.seat === focus) && (observerRound < 0 || t.round === observerRound));
 	const counts =
 		live && g.observation
-			? g.observation.counts.reduce((totals, row, i) => totals.map((v, j) => v + (!focus || focus === i + 1 ? row[j] : 0)), [0, 0, 0])
+			? g.observation.counts.reduce((totals, row, i) => totals.map((v, j) => v + (!focus || focus === i + 1 ? row[j] || 0 : 0)), [0, 0, 0, 0])
 			: scoped.reduce(
 					(sum, t) => {
 						sum[traceSource(t)]++;
 						return sum;
 					},
-					[0, 0, 0]
+					[0, 0, 0, 0]
 				);
 	const shown = scoped.filter(t => traceSource(t) === observerFilter);
 	const latest = all.find(t => traceSource(t) === 0);
@@ -425,7 +425,7 @@ function showObserver(g) {
 		log.innerHTML = '<section class="pd-observation">' + header + meta + "<p>" + (g.drafting && state.watch ? "选齐武将后显示决策。" : "真人参战，结算后开放决策记录和身份估计。") + "</p></section>";
 		return;
 	}
-	const filters = ["模型", "回退", "常规本地"].map((label, i) => b("observeSource", label + " " + counts[i], i, observerFilter === i ? "selected" : "")).join("");
+	const filters = ["模型", "回退", "常规本地", "决策层"].map((label, i) => b("observeSource", label + " " + counts[i], i, observerFilter === i ? "selected" : "")).join("");
 	const seats = Object.fromEntries(g.board.map((p, i) => [i + 1, i + 1 + " 号 " + (p.short || state.roster[i].name)]));
 	const rounds = Object.fromEntries([...new Set(all.map(t => t.round))].map(n => [n, roundLabel(n)]));
 	const seatPicker = '<select id="observe-seat" aria-label="按座位筛选">' + options({ 0: "全桌", ...seats, ...(live ? { "-1": "跟随行动" } : {}) }, String(observerSeat)) + "</select>";
@@ -584,7 +584,7 @@ function render() {
 	}
 }
 function usage(u) {
-	return `${u.unlimited ? "单局预算不限 · " : ""}模型 ${u.calls} 次 · ${u.input + u.output} tokens · 估算 ¥${u.cost.toFixed(3)} ${u.errors ? " · 失败 " + u.errors : ""} ${esc(u.reason)}`;
+	return `${u.unlimited ? "单局预算不限 · " : ""}接口请求 ${u.calls} 次 · ${u.input + u.output} tokens · 估算 ¥${u.cost.toFixed(3)} ${u.errors ? " · 失败 " + u.errors : ""} ${esc(u.reason)}`;
 }
 function modeLabel(c) {
 	return c.mode === "pure" && c.fast ? "纯模型 · 提速" : modes[c.mode];
@@ -612,6 +612,7 @@ function describe(e) {
 	if (e.kind === "skillTarget") return a + "【" + e.text + "】" + t;
 	if (e.kind === "judge" && typeof e.success === "boolean") return a + " 判定 " + e.text + (e.success ? " · 生效" : " · 失效");
 	if (e.kind === "loseHp") return a + " 失去了 " + e.amount + " 点体力";
+	if (e.kind === "damage" && !e.from) return (e.text === "闪电" ? "闪电" : "无来源伤害") + " 对 " + e.to + " 号造成 " + e.amount + " 点伤害";
 	if (e.kind === "die") return a + (e.to ? " 被 " + e.to + " 号击杀" : e.cause === "loseHp" ? " 因失去体力阵亡（无击杀者）" : " 阵亡");
 	return a + ({ give: " 交给 " + e.to + " 号 " + e.amount + " 张牌", chat: "　" + e.text, start: e.text ? " · " + e.text : " 担任主公", bid: " " + e.text, skillChoice: " · " + e.text, phase: " 的回合", useCard: " 使用 " + e.text + t, respond: " 打出 " + e.text, harvest: " 亮出五谷丰登 " + (e.faces || []).map(c => c.label).join("、"), harvestPick: " 领取 " + e.text, link: " " + e.text, turnOver: " " + e.text, useSkill: " 发动 " + e.text + t, damage: " 造成 " + e.amount + " 点伤害" + t, recover: " 回复 " + e.amount + " 点体力" + t, dying: " 濒死", discard: " 弃置 " + e.text, showCards: " 展示 " + e.text, judge: " 判定 " + e.text }[e.kind] || "");
 }
@@ -621,7 +622,8 @@ function reviewPage(data) {
 	const board = aiReview.seats.map(s => ({ short: s.hero }));
 	const who = n => (n ? n + " 号 " + (board[n - 1]?.short || "") : "全桌");
 	const entries = traces.flatMap((list, i) => list.map(t => ({ ...t, seat: i + 1 }))).sort((a, b) => a.at - b.at);
-	const decisions = entries.filter(t => t.via === "模型");
+	const decisions = entries.filter(t => traceSource(t) === 0);
+	const policies = entries.filter(t => traceSource(t) === 3);
 	const section = (title, items, render, open = false) => `<details ${open ? "open" : ""}><summary>${esc(title)} · ${items.length} 条</summary><section>${items.map(render).join("")}</section></details>`;
 	const card = t => observerEntry(t, { board });
 	const chat = t => {
@@ -648,9 +650,10 @@ function reviewPage(data) {
 	small,.pd-estimates,.pd-scores{color:#cdbda2;font-size:13px}.pd-estimates span{display:inline-block;margin-right:12px}
 	p{margin:8px 0 12px}strong{color:#aedbbe}</style></head><body><main>
 	<h1>牌搭子 · AI 复盘</h1><p>${esc(report.summary)}　·　${Number(report.rounds)} 轮</p>
-	<p>${u.calls} 次模型请求，含 ${u.chatCalls} 次单独的发言判断及回复请求。AI 共发言 ${u.spoken} 条。用量 ${u.input + u.output} tokens，估算 ¥${u.cost.toFixed(3)}。</p>
+	<p>模型选择 ${decisions.length} 次，决策层直接选择 ${policies.length} 次。接口请求共 ${u.calls} 次，含 ${u.chatCalls} 次发言判断及回复请求。AI 共发言 ${u.spoken} 条。用量 ${u.input + u.output} tokens，估算 ¥${u.cost.toFixed(3)}。</p>
 	<p>${esc(modeLabel(aiReview) || "")}　记录展示模型的简短战术说明、意向与实际选择。候选评分和身份概率来自本地规则，计划可能随牌局改变。</p>
 	${section("模型决策", decisions, card, true)}
+	${section("决策层直接选择", policies, card, true)}
 	${section("发言与沉默", aiReview.conversation, chat)}
 	${section(
 		"回退到本地",

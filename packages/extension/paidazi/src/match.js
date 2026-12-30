@@ -1,5 +1,6 @@
 import { launchEngine, heroes } from "./engine.js";
 import { Models, projection } from "./models.js";
+import { Emotions } from "./emotions.js";
 import { mind, learn, guesses } from "./mind.js";
 import { setTimeout as wait } from "node:timers/promises";
 const take = list => list[Math.floor(Math.random() * list.length)];
@@ -41,9 +42,12 @@ export class Match {
 		// 旧牌桌的迟到回复不能命中新一桌同一座位的第一项操作。
 		this.next = Date.now() * 1000;
 		this.chatTrace = [];
+		this.emotions = new Emotions(this);
 		this.pendingTalk = [];
 		this.talkBusy = false;
 		this.talkTimer = null;
+		this.lastReaction = null;
+		this.livelyChat = this.quickChat && process.env.PAIDAZI_LIVELY_CHAT === "1";
 		this.step = 0;
 		this.paused = false;
 		this.stats = this.roster.map((s, i) => ({ seat: i + 1, name: s.name, damage: 0, taken: 0, heal: 0, skills: 0, turns: 0, life: 0 }));
@@ -89,6 +93,7 @@ export class Match {
 	}
 	fail(msg) {
 		if (this.closed || this.error) return;
+		this.emotions.stop();
 		clearTimeout(this.talkTimer);
 		this.models.abort.abort();
 		this.error = String(msg).slice(0, 280);
@@ -98,6 +103,7 @@ export class Match {
 	}
 	stop() {
 		this.closed = true;
+		this.emotions.stop();
 		clearTimeout(this.talkTimer);
 		this.models.abort.abort();
 		for (const ticket of this.tickets.values()) ticket.resolve(0);
@@ -124,11 +130,11 @@ export class Match {
 			if (this.blocked.size) data.blocked = Array.from(this.blocked, ([id, { seat, reason }]) => ({ id, seat, reason }));
 			if (this.report) data.traces = this.minds.map(m => m.trace);
 			else if (spectator && !this.drafting) {
-				// 分别保留最近的模型、回退和常规操作。大量本地点击不会把模型的短评全部挤掉。
+				// 各来源分开保留，避免连续的决策层操作挤掉模型记录。
 				const counts = [];
 				data.traces = this.minds.map(m => {
-					const groups = [[], [], []];
-					for (const t of m.trace) groups[t.via === "模型" ? 0 : t.fallback ? 1 : 2].push(t);
+					const groups = [[], [], [], []];
+					for (const t of m.trace) groups[t.via === "决策层" ? 3 : t.via === "模型" ? 0 : t.fallback ? 1 : 2].push(t);
 					counts.push(groups.map(list => list.length));
 					return groups.flatMap(list => list.slice(-8)).sort((a, b) => a.at - b.at);
 				});
@@ -161,7 +167,10 @@ export class Match {
 		if (e.kind === "die" && a) a.life = e.round || 1;
 		this.logs.push(e);
 		if (e.kind === "chat") this.chats.push(e);
-		if (!this.native && this.frame.type !== "over" && !e.ai) this.schedule(e);
+		if (!this.native && this.frame.type !== "over" && !e.ai) {
+			this.emotions.react(e);
+			this.schedule(e);
+		}
 	}
 	chat(n, text, ai = false) {
 		if (!this.frame || this.closed || this.report || !text) return;
@@ -172,20 +181,26 @@ export class Match {
 		const s = this.roster[n - 1];
 		return !!(s?.bot && !s.mute && !this.drafting && !this.closed && !this.report && !this.error && !this.paused && !this.config.muted && this.config.mode !== "local" && this.frame?.board[n - 1] && !this.frame.board[n - 1].dead);
 	}
+	get quickChat() {
+		return this.config.mode === "pure" && this.config.fast && this.format.id === "identity" && this.config.model === "qwen3-4b" && this.config.url.startsWith("http://127.0.0.1:");
+	}
 	conversation() {
 		const context = { seats: this.roster.map((s, i) => ({ n: i + 1, nickname: s.name, hero: this.frame.board[i].short })), messages: this.chats.slice(-12).map(({ seq, from, text, round }) => ({ seq, from, text, round })) };
 		if (this.config.mode === "pure" && this.config.fast && this.format.id === "identity") {
 			// 按真人发言之前的公开记录消解“你”，不能让等待模型时的下一次出牌改变指代。
 			const last = this.chats.findLast(e => !e.ai);
 			const before = last && this.events.slice(0, last.seq - 1);
-			const actor = before?.findLast(e => e.round === last.round && e.from !== last.from && (e.kind === "useCard" || e.kind === "useSkill" || e.kind === "give" || (e.kind === "chat" && e.ai)));
-			const gift = before?.findLast(e => e.round === last.round && e.kind === "give");
+			const action = e => e.kind === "useCard" || e.kind === "useSkill" || (e.kind === "give" && e.transfer === "gift");
+			const actor = before?.findLast(e => e.round === last.round && e.from !== last.from && (action(e) || (e.kind === "chat" && e.ai)));
+			const gift = before?.findLast(e => e.round === last.round && e.kind === "give" && e.transfer === "gift");
 			// 只使用真人发话前本回合已公开的拼点指向，不读取选牌记录或事后揭牌。
 			const duel = before?.findLast(e => e.kind === "phase" || e.kind === "duelStart" || e.kind === "compareResult");
+			const recent = before?.slice(-4).findLast(e => e.kind === "useCard" || e.kind === "phase");
 			context.facts = {
+				trick: recent?.round === last?.round && recent?.played?.type === "trick" ? { from: recent.from, name: recent.played.name } : undefined,
 				duel: duel?.kind === "duelStart" && duel.round === last.round ? { from: duel.from, targets: duel.targets, by: duel.by } : undefined,
 				addressed: actor?.from,
-				actor: before?.findLast(e => e.round === last.round && e.from !== last.from && ["useCard", "useSkill", "give"].includes(e.kind))?.from,
+				actor: before?.findLast(e => e.round === last.round && e.from !== last.from && action(e))?.from,
 				turn: before?.findLast(e => e.kind === "phase")?.from,
 				giver: gift?.from,
 				spent: this.events.filter(e => e.kind === "useSkill" && e.text === "业炎").map(e => e.from),
@@ -197,11 +212,25 @@ export class Match {
 	// 一次结算中连续出现的公开事件合并给模型。AI 发言只进入后续上下文，不递归触发新的请求。
 	schedule(e) {
 		if (this.drafting || this.config.muted || this.config.mode === "local" || this.closed || this.report || this.error) return;
-		// 提速时随决策发言。仅真人消息额外唤起桌聊，避免和出牌争用同一个推理槽。
-		if (this.config.mode === "pure" && this.config.fast && e.kind !== "chat") return;
+		if (e.kind === "give" && !["gift", "take", "forced"].includes(e.transfer)) return;
+		if (e.kind === "recover" && e.recovery === "group") return;
+		// 真人发言优先。主动聊天只围绕已结算的公开事件，连环等连续结算合并为一次机会。
+		if (this.config.mode === "pure" && this.config.fast && e.kind !== "chat") {
+			if (!this.quickChat || this.talkBusy || this.pendingTalk.some(t => t.kind === "chat") || !e.round || !e.to || !e.from || e.from === e.to) return;
+			const used = this.lastReaction?.round === e.round ? this.lastReaction.count : 0;
+			if (used >= (this.livelyChat ? 4 : 1) || Date.now() - (this.lastReaction?.at || 0) < (this.livelyChat ? 13000 : 30000) || Date.now() - (this.chats.at(-1)?.at || 0) < (this.livelyChat ? 6000 : 12000)) return;
+			const hp = this.frame.board[e.to - 1]?.hp;
+			const extra = this.livelyChat && ((e.kind === "give" && e.amount > 0) || (e.kind === "compareResult" && [e.from, e.to].includes(e.winner)) || (e.kind === "damage" && e.amount > 0 && hp > 0));
+			if (!extra && !(e.kind === "recover" && e.amount > 0) && !(e.kind === "damage" && (e.amount >= 2 || hp === 1))) return;
+			if (!this.canTalk(e.to) && !this.canTalk(e.from)) return;
+		}
+		if (this.quickChat && e.kind === "chat") {
+			this.pendingTalk.length = 0;
+			if (this.talkBusy) this.models.talking?.abort();
+		}
 		if (!["start", "chat", "useCard", "useSkill", "damage", "dying", "die", "recover", "judge", "compareResult", "give", "link", "turnOver"].includes(e.kind)) return;
-		const { seq, kind, from, to, text, amount, round, targets, winner } = e;
-		this.pendingTalk.push({ seq, kind, from, to, text, amount, round, targets, winner });
+		const { seq, kind, from, to, text, amount, round, targets, winner, transfer, cause, recovery } = e;
+		this.pendingTalk.push({ seq, kind, from, to, text, amount, round, targets, winner, transfer, cause, recovery });
 		if (this.pendingTalk.length > 16) this.pendingTalk.shift();
 		this.armConversation();
 	}
@@ -222,17 +251,42 @@ export class Match {
 		const events = this.pendingTalk.splice(0);
 		if (!events.length || this.closed || this.report || this.error) return;
 		const { board, round, turn } = this.frame;
+		const reaction = this.quickChat && events.at(-1).kind !== "chat";
+		const used = this.lastReaction?.round === round ? this.lastReaction.count : 0;
+		if (reaction && (events.at(-1).round !== round || used >= (this.livelyChat ? 4 : 1))) return;
 		const last = this.chats.at(-1);
 		const lastChat = last?.seq || 0;
 		const eligible = this.minds.filter(m => this.canTalk(m.seat) && !(events.at(-1).kind === "chat" && m.seat === last?.from)).map(m => m.seat);
 		if (!eligible.length || (!this.models.key && !this.config.url.startsWith("http://"))) return;
 		const context = this.conversation();
+		const trigger = events.at(-1);
+		const received = trigger.kind === "chat" ? this.emotions.recent(null, trigger.from) : [];
+		if (received.length) context.emotions = received;
+		if (this.quickChat) {
+			context.social = true;
+			context.eligible = eligible;
+			context.publicTable = board.map(({ n, hp, max, count, dead, linked }) => ({ n, hp, max, count, dead, linked }));
+			if (this.livelyChat) {
+				// 保留当事人、因果和先后，不传手牌、推测身份或选牌过程。
+				context.voices = this.roster.map(({ persona }) => ({ name: persona.name, talk: persona.talk }));
+				context.history = this.events
+					.filter(t => t.seq < events.at(-1).seq && t.from && t.to && t.from !== t.to && (t.kind === "damage" || (t.kind === "recover" && t.recovery === "rescue") || (t.kind === "give" && t.transfer === "gift")))
+					.slice(-32)
+					.map(({ kind, from, to, round }) => ({ kind, from, to, round }));
+				context.spoken = this.chats.filter(t => t.ai && t.round === round).map(t => t.from);
+			}
+			context.recent = this.events
+				.filter(t => t.round === round && t.seq < events.at(-1).seq && (["damage", "useCard", "useSkill"].includes(t.kind) || (t.kind === "give" && t.transfer === "gift") || (t.kind === "recover" && t.recovery === "rescue")))
+				.slice(-8)
+				.map(({ kind, from, to, amount, targets, played }) => ({ kind, from, to, amount, targets, card: played?.name }));
+		}
 		const prompt = { round, turn, events, eligible, ...context, table: board.map(({ n, short, hp, max, role, count, dead, linked }, i) => ({ n, short, hp, max, role, count, dead, linked, style: this.roster[i].persona.style, talk: this.roster[i].persona.talk })) };
 		const detail = {};
 		const n = await this.models.request(null, prompt, "speaker", detail);
 		if (this.closed || this.report) return;
 		const log = { round, at: Date.now(), trigger: events.map(x => x.seq), source: "桌面事件", speaker: n || 0, model: this.config.model, selection: detail.purpose };
 		this.chatTrace.push(log);
+		if (detail.provider) log.router = detail.provider;
 		if (!n) {
 			log.status = n === 0 ? "全桌沉默" : "未完成";
 			if (detail.fallback) log.fallback = detail.fallback;
@@ -242,7 +296,7 @@ export class Match {
 			log.status = "局势已变化";
 			return;
 		}
-		// 只有选中的座位可以看自己的身份、手牌和计划，且仍可选择沉默。
+		// 本机快速桌聊只带公开上下文，其他模式仍按选中座位的视角组织语言。
 		const m = this.minds[n - 1],
 			utterance = {};
 		const recentReplies =
@@ -251,15 +305,38 @@ export class Match {
 				.filter(e => e.ai && e.from === n)
 				.slice(-5)
 				.map(e => e.text);
-		const text = await this.models.request(m, projection(this.frame, n), "voice", utterance, { ...context, events, recentReplies });
+		const inbox = this.emotions.recent(n);
+		const text = await this.models.request(m, projection(this.frame, n), "voice", utterance, { ...context, emotions: inbox.length ? inbox : undefined, events, recentReplies });
 		log.model = this.roster[n - 1].model || this.config.model;
+		if (utterance.provider) log.model = utterance.provider;
 		log.purpose = utterance.purpose;
 		if (utterance.fallback) log.fallback = utterance.fallback;
+		if (reaction) {
+			const i = events.at(-1).to - 1;
+			if (this.frame.board[i]?.dead || this.frame.board[i]?.hp !== context.publicTable[i]?.hp) {
+				log.status = "局势已变化";
+				return;
+			}
+		}
+		if (utterance.emotion && trigger.kind === "chat" && lastChat === this.chats.at(-1)?.seq && round === this.frame.round && this.emotions.reply(n, trigger.from, utterance.emotion, trigger.seq)) {
+			log.emotion = { to: trigger.from, name: utterance.emotion };
+		}
 		this.publish(n, text, lastChat, round, log);
+		if (reaction && log.text) {
+			this.lastReaction = { round, at: Date.now(), count: used + 1 };
+			// 只让这次结算的另一位当事人接一句，计入本轮限额。真人插话时照常清空队列。
+			const event = events.at(-1);
+			const peer = event.to === n ? event.from : event.to;
+			const canReply = event.kind !== "retort" && (event.kind !== "give" || event.transfer === "gift");
+			if (this.livelyChat && used < 3 && canReply && this.retortRound !== round && this.canTalk(peer) && this.roster[peer - 1].persona.talk >= 7 && !context.spoken.includes(peer)) {
+				this.retortRound = round;
+				this.pendingTalk.push({ seq: log.messageSeq, kind: "retort", from: n, to: peer, round, replyTo: event.kind, actor: event.from, recovery: event.recovery, winner: event.winner, text });
+			}
+		}
 	}
 	publish(n, text, lastChat, round, log) {
 		if (!text) {
-			log.status = text == null ? "未完成" : "保持沉默";
+			log.status = log.emotion ? "发送表情" : text == null ? "未完成" : "保持沉默";
 			return;
 		}
 		if (!this.canTalk(n) || lastChat !== (this.chats.at(-1)?.seq || 0) || this.frame.round !== round) {
@@ -359,7 +436,7 @@ export class Match {
 			const lastChat = this.chats.at(-1)?.seq || 0;
 			const fast = this.config.mode === "pure" && this.config.fast;
 			// 模型已指定完整移牌结果时，仅在同一事件出现合法确认键后提交。普通多选仍允许加选或取消。
-			const previous = fast && v.id != null && m.lastId === v.id && m.trace.at(-1)?.via === "模型" && d.moves.length > 1 ? m.clicks.at(-1) : null;
+			const previous = fast && v.id != null && m.lastId === v.id && ["模型", "决策层"].includes(m.trace.at(-1)?.via) && d.moves.length > 1 ? m.clicks.at(-1) : null;
 			const remaining = previous ? d.moves.filter(x => (previous.submitMove ? x.kind === "ok" : !x.selected)) : [];
 			const submit = remaining.length === 1 && remaining[0].kind === "ok" ? d.moves.indexOf(remaining[0]) : -1;
 			if (d.moves.length === 1 || submit >= 0) {
@@ -379,7 +456,7 @@ export class Match {
 				}
 				if (index == null) continue;
 			}
-			if (speech?.text != null && !this.closed && !this.report) {
+			if (!this.quickChat && speech?.text != null && !this.closed && !this.report) {
 				const entry = m.trace.at(-1);
 				const log = { round: v.round, at: Date.now(), source: "操作决策", speaker: n, model: entry.model, action: entry.action };
 				this.chatTrace.push(log);
@@ -433,6 +510,7 @@ export class Match {
 			if (this.config.cross && this.roster[i].bot) this.room.memory[s.name] = m.history.slice(-6).map(e => ({ kind: e.kind, who: this.roster[e.from - 1]?.name, other: this.roster[e.to - 1]?.name, text: e.kind === "chat" ? e.text : "" }));
 		}
 		this.report = { format: this.format.id, roles: this.format.roles, side, rounds: f.round, stats: this.stats, totals: this.room.totals, summary: (side === "平局" ? "平局，" : side + "获胜，") + this.stats.slice().sort((a, b) => b.damage - a.damage)[0].name + "造成伤害最多" };
+		this.emotions.stop();
 		clearTimeout(this.talkTimer);
 		this.models.abort.abort();
 		this.room.save();
@@ -449,9 +527,10 @@ export class Match {
 				mode: this.config.mode,
 				fast: this.config.mode === "pure" && this.config.fast,
 				automatic: this.automatic,
-				description: this.native ? "本体原生 AI 或全真人对局，未请求模型。操作结果和技能记录见 events。" : "traces 按座位顺序记录选择。options 和 kinds 为候选标签和类型，index 为本步选择，selected 为点击前已选编号，均从 0 开始。重排时 engineIndices 将候选编号映射回引擎编号。automatic 单列单选和选满后的自动提交。issues 记录重试或人工干预原因。reason 为模型战术短评或本地规则，alternative 与 tradeoff 为模型提供的备选操作与代价，plan 为计划，target 为集火意向，suspect 为疑反座位，guesses 为本地身份估计，scores 为本地候选评分。发言记录含模型给出的简短交流目的或沉默原因。以上不含模型内部推理。",
-				seats: this.minds.map((m, i) => ({ seat: i + 1, name: this.stats[i].name, hero: heroes[this.stats[i].hero], role: this.format.roles[this.stats[i].role], decisions: m.trace.length, modelDecisions: m.trace.filter(t => t.via === "模型").length, spoken: this.chats.filter(t => t.ai && t.from === i + 1).length })),
+				description: this.native ? "本体原生 AI 或全真人对局，未请求模型。操作结果和技能记录见 events。" : "traces 按座位顺序记录选择。via 区分模型、决策层和本地。modelDecisions 只统计由模型选择的步骤，policyDecisions 统计决策层直接选择的步骤，policy 为策略版本。模型的合法菜单可能经过筛选，文字短评可能经过整理。options 和 kinds 为候选标签和类型，index 为本步选择，selected 为点击前已选编号，均从 0 开始。重排时 engineIndices 将候选编号映射回引擎编号。automatic 单列单选和选满后的自动提交。issues 记录重试或人工干预原因。reason 为模型短评、整理后的操作说明或本地规则，alternative 与 tradeoff 为模型提供的备选操作与代价，plan 为计划，target 为集火意向，suspect 为疑反座位，guesses 为本地身份估计，scores 为本地候选评分。发言记录含模型给出的简短交流目的或沉默原因。以上不含模型内部推理。",
+				seats: this.minds.map((m, i) => ({ seat: i + 1, name: this.stats[i].name, hero: heroes[this.stats[i].hero], role: this.format.roles[this.stats[i].role], decisions: m.trace.length, modelDecisions: m.trace.filter(t => t.via === "模型").length, policyDecisions: m.trace.filter(t => t.via === "决策层").length, spoken: this.chats.filter(t => t.ai && t.from === i + 1).length })),
 				conversation: this.chatTrace,
+				emotions: this.emotions.summary(),
 			},
 			heroes,
 		};

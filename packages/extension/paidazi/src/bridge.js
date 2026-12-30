@@ -496,7 +496,9 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			.filter(x => typeof x === "string")
 			.map(plain)
 			.join("　");
-		const index = await send({ type: "ask", ...state(), seat: seat(player), event: name, online: name, prompt, moves });
+		const offer = { prompt, moves };
+		if (!native && mode === "identity" && !automated.has(seat(player))) skillCost(event, offer);
+		const index = await send({ type: "ask", ...state(), seat: seat(player), event: name, online: name, ...offer });
 		if (done || event !== direct) return;
 		const result = !moves[index] ? "ai" : name === "chooseBool" ? { bool: index === 0 } : { control: controls[index], index };
 		lib.message.server.result.call(client, result);
@@ -825,6 +827,383 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		}
 		return { list, run };
 	}
+	/**
+	 * 只预估常规回合的下一次摸牌。判定可能先耗牌，翻面会跳过回合，不查询牌堆或插入的事件队列。
+	 * @returns {{seat: number, judges: string[]} | undefined}
+	 */
+	function drawForecast() {
+		const turn = _status.currentPhase;
+		if (!seat(turn)) return;
+		const beforeDraw = ["准备", "判定"].includes(phase);
+		let next = beforeDraw ? turn : turn.next;
+		for (let i = 0; next && i < seats.length; i++, next = next.next) {
+			if (!seat(next) || !next.isIn() || (next !== turn && next.isTurnedOver())) continue;
+			return { seat: seat(next), judges: next.getCards("j").map(c => c.viewAs || c.name) };
+		}
+	}
+	/**
+	 * 按询问所属事件区分用牌、拼点、换牌和赠牌。拼点对手只能看到公开的救援语境，
+	 * 不能拿到发起者尚未结算的用牌目标、拼点选牌或其他座位的身份。
+	 * @param {GameEvent} e 当前选择事件
+	 * @param {string} prompt 本座位的提示
+	 * @returns {object | undefined}
+	 */
+	function compareIntent(e, prompt) {
+		const replace = e.name === "chooseCard" && /^涯角.*替换/.test(prompt);
+		const stack = e.name === "chooseCard" && /^涯角.*(放回牌堆顶|点选最上方)/.test(prompt);
+		const pair = e.name === "chooseCard" && /^请选择拼点牌/.test(prompt);
+		const target = e.name === "chooseTarget" && /^龙胆/.test(prompt);
+		if (!replace && !pair && !target && !stack) return;
+		if (stack) return { stage: "stack", draw: drawForecast() };
+		const duel = pair || replace ? e.getParent("chooseToCompare", true) : null;
+		const parent = duel ? duel.getParent() : e.getParent();
+		const dragon = parent?.name === "pre_bert_longdan_backup";
+		if (!duel && !dragon) return;
+		const stage = pair ? "compare" : replace ? "replace" : prompt.includes("交给谁") ? "gift" : "opponent";
+		const actor = duel?.player || parent.player;
+		const intent = { stage, actor: seat(actor), opponent: seat(duel?.target), small: !!duel?.small };
+		if (dragon) {
+			intent.skill = "bert_longdan";
+			const use = parent.getParent();
+			if (use?.type === "dying") intent.rescue = seat(use.dying);
+			if (actor === e.player) {
+				intent.card = parent.result?.card?.name;
+				intent.aim = seat(parent.result?.targets?.[0]);
+			}
+		}
+		return intent;
+	}
+	// 点选实体牌后可用牌列表会变成撤销按钮。同一询问才沿用本次选牌前的合法范围。
+	const openings = new WeakMap();
+	/**
+	 * 火攻要在用牌后另弃一张手牌。只比较本人能弃的花色与本人已知的牌，
+	 * 暗牌不计入确定能匹配的花色，也不把转化材料本身当作第二张牌。
+	 * @param {Player} player 用牌者
+	 * @param {object[]} materials 可用的材料选项
+	 * @returns {object[]} 各材料剩余的可弃花色与已知无法匹配的目标
+	 */
+	function firePayments(player, materials) {
+		const cards = player.getCards("h").filter(c => lib.filter.cardDiscardable(c, player, "huogong"));
+		const others = seats.filter(t => t !== player && t.isIn());
+		return materials.map(({ card, label }) => {
+			const suits = new Set(cards.filter(c => c !== card).map(c => get.suit(c, player)));
+			const mismatch = others.filter(t => t.getKnownCards(player).some(c => !suits.has(get.suit(c)))).map(seat);
+			return { label, suits: suits.size, mismatch };
+		});
+	}
+	/**
+	 * 区分技能发起者、付费者和实际受益者。笔伐在下一回合才反向索牌，
+	 * 兴学只预测公开的摸牌顺序，不查询牌堆、他人手牌或未公开的身份。
+	 * @param {GameEvent} e 当前选择事件
+	 * @param {object} offer 本座位的可见操作
+	 */
+	function describeExchange(e, offer) {
+		const player = e.player;
+		const parent = e.getParent();
+		// 夷灭的默认确认由 trigger 发起，此时技能本身的 content 尚未入栈。
+		const skill = parent?.name === "trigger" && parent.skill === "yimie" ? parent.skill : parent?.name?.replace(/_cost$/, "");
+		const actor = seat(player);
+		let data;
+		if ((skill === "yimie" || skill === "jsrglonglin") && e.name === "chooseBool") {
+			const damage = e.getTrigger?.();
+			const target = skill === "yimie" ? damage?.player : parent.player;
+			if (!seat(target) || target === player || (skill === "yimie" && damage?.name !== "damage")) return;
+			// 镇胆只计本轮已经结束且未跳过的回合，不能用座号代替，也不预测未公开的桃。
+			let refill = 0;
+			const history = _status.globalHistory;
+			if (target.hasSkill("jsrgzhendan") && !target.isTempBanned("jsrgzhendan") && !history.at(-1)?.isRound) {
+				for (let i = history.length - 2; i >= 0 && refill < 5; i--) {
+					if (seats.some(p => p.actionHistory[i]?.isMe && !p.actionHistory[i].isSkipped)) refill++;
+					if (history[i].isRound) break;
+				}
+			}
+			if (skill === "yimie") {
+				const knownSave = target.getKnownCards(player).some(c => ["tao", "jiu"].includes(get.name(c, target)));
+				data = { kind: "amplify", target: seat(target), damage: damage.num, refund: target.hp - damage.num, cost: 1, debt: player.storage.tairan2 || 0, refill, knownSave };
+			} else {
+				const dragon = player.hasSkill("relonghun") || player.hasSkill("xinlonghun");
+				const responses = player.countCards("hs", c => get.name(c, player) === "sha" || (dragon && get.suit(c, player) === "diamond"));
+				data = { kind: "challenge", target: seat(target), responses, refill };
+			}
+		} else if (skill === "clanjiejian" && e.name === "chooseTarget") {
+			const card = e.getTrigger?.()?.card;
+			data = { kind: "shareDraw", draw: card ? get.cardNameLength(card) : 1 };
+		} else if (skill === "gongxin" && e.name === "chooseToMove_new") {
+			data = { kind: "inspect", target: seat(parent.target) };
+		} else if (skill === "jsrgjishan" && e.name === "chooseBool") {
+			const damage = e.getTrigger?.();
+			if (damage?.name !== "damage" || !seat(damage.player)) return;
+			const spent = game.getAllGlobalHistory("changeHp", ev => ev.player === player && ev.num < 0 && ev.getParent()?.name === "loseHp" && ev.getParent(2)?.name === skill).reduce((sum, ev) => sum - ev.num, 0);
+			data = { kind: "prevent", source: seat(damage.source), target: seat(damage.player), damage: damage.num, hp: 1, spent, left: player.hp - 1 };
+		} else if (skill === "bifa" && e.name === "chooseCardTarget") {
+			const available = seats.filter(t => t !== player && t.isIn() && !t.getExpansions("bifa2").length).map(seat);
+			data = { kind: "demand", receiver: actor, refusalHp: 1, available };
+		} else if (skill === "bifa2" && e.name === "chooseCard") {
+			data = { kind: "repay", receiver: seat(player.storage.bifa2?.[1]), refusalHp: 1 };
+		} else if (skill === "rexingxue" && ["chooseTarget", "chooseCard"].includes(e.name)) {
+			data = { kind: e.name === "chooseTarget" ? "study" : "stack", draw: drawForecast() };
+		} else if (e.name === "chooseTarget" && ["xiangshu", "jsrgjishan", "oljiezi"].includes(skill)) {
+			data = { kind: skill === "oljiezi" ? "supply" : "heal" };
+			if (skill === "oljiezi") data.extraDraw = seats.filter(t => t.isIn() && !t.hasMark("oljiezi") && t.isMinHandcard()).map(seat);
+		} else if (skill === "tao_yusui" && e.name === "chooseTarget") {
+			data = { kind: "strike", drawOnCancel: 4 };
+		} else if (e.name === "chooseButton" && offer.prompt === "武圣 · 阴") {
+			const materials = player.getCards("hes").filter(c => get.color(c, player) === "black");
+			const targets = name => game.filterPlayer(t => t !== player && player.canUse({ name, isCard: true }, t, null, parent)).map(seat);
+			data = {
+				kind: "convert",
+				fire: firePayments(
+					player,
+					materials.map(card => ({ card, label: tr(card) }))
+				),
+				fireTargets: targets("huogong"),
+				duelTargets: targets("juedou"),
+				responses: player.countCards("h", "sha"),
+			};
+		} else if (e.type === "phase" && e.name === "chooseToUse" && (e.skill === "songci" || offer.moves.some(m => m.kind === "skill" && m.key === "songci"))) {
+			data = { kind: "verse", available: seats.filter(t => t.isIn() && !player.getStorage("songci").includes(t)).map(seat) };
+		}
+		if (data) (offer.previewPlan ??= {}).exchange = { actor, skill: data.kind === "verse" ? "songci" : skill, ...data };
+	}
+	/**
+	 * 只传本次询问已公开的收件人和生效对象。粮营的提示文字每份都一样，
+	 * 是否还欠一份要看事件的 forced。舍宴则要逐个核对原目标名单。
+	 * @param {GameEvent} e 当前询问
+	 * @param {object} offer 当前座位可见的操作
+	 */
+	function describeTactics(e, offer) {
+		const parent = e.getParent();
+		const actor = seat(e.player);
+		const single = v => v === 1 || (Array.isArray(v) && v[0] === 1 && v[1] === 1);
+		let data;
+		if (e.name === "chooseControl" && parent?.name === "reliangying") {
+			data = { kind: "portions" };
+		} else if (e.name === "chooseCardTarget" && single(e.selectCard) && single(e.selectTarget) && (parent?.name === "reliangying" || /(?:将.+交给|分配给|分给).*(?:其他|另一名)角色/.test(offer.prompt))) {
+			const grain = parent?.name === "reliangying";
+			const done = grain && Array.isArray(e.list) ? e.list.map(pair => seat(pair[0])).filter(Boolean) : [];
+			data = { kind: "share", grain, done, forced: !!e.forced };
+		} else if (e.name === "chooseToRespond" && e.jijiang && e.source) {
+			const trigger = e.getTrigger?.();
+			const attack = trigger?.name === "useCard";
+			data = { kind: "call", lord: seat(e.source), attack, targets: attack ? (trigger.targets || []).map(seat) : [] };
+		} else if (e.name === "chooseBool" && parent?.name === "rejijiang3_cost") {
+			data = { kind: "call", lord: seat(parent.player), draw: true };
+		} else if (e.name === "chooseTarget" && parent?.name === "sheyan_cost") {
+			const trigger = e.getTrigger?.();
+			if (trigger?.card && Array.isArray(e.targets)) data = { kind: "banquet", card: trigger.card.name, source: seat(trigger.player), original: e.targets.map(seat) };
+		} else if (e.name === "chooseButton" && (parent?.name === "wugu" || offer.prompt === "五谷丰登")) {
+			data = { kind: "harvest" };
+		} else if (e.name === "chooseToDiscard" && parent?.name === "phaseDiscard") {
+			data = { kind: "defend" };
+		} else if ((e.name === "chooseToUse" && e.type === "phase") || (e.name === "chooseTarget" && /绝策|极奢|涯角/.test(offer.prompt))) {
+			const damage = seats.map(t => t.getAllHistory("sourceDamage", ev => ev.player !== t).reduce((sum, ev) => sum + ev.num, 0));
+			data = { kind: "balance", compareAfterDraw: e.skill === "paiyi_backup", damage };
+		}
+		if (data) (offer.previewPlan ??= {}).tactics = { actor, ...data };
+	}
+	/**
+	 * 预览虚拟牌的可用对象、判定风险与本座已知的信息，不修改结算。
+	 * @param {GameEvent} e 当前选择
+	 * @param {object} offer 当前座位的可见菜单
+	 */
+	function describeSequence(e, offer) {
+		const p = e.player;
+		const parent = e.getParent();
+		const play = e.name === "chooseToUse" && e.type === "phase";
+		const available = key => play && (e.skill === key || (!e.skill && offer.moves.some(m => m.kind === "skill" && m.key === key)));
+		const data = {};
+		// 长标无距离限制，普通杀的可达范围不能拿来判断长标有没有目标。
+		if (available("changbiao")) {
+			const strike = new lib.element.VCard({ name: "sha", changbiao: true, isCard: true });
+			data.spear = game.filterPlayer(t => p.canUse(strike, t, null, e)).map(seat);
+		}
+		if (available("daoshu")) data.steal = game.filterPlayer(t => lib.skill.daoshu.filterTarget(null, p, t)).map(seat);
+		if (parent?.name === "daoshu" && parent.target && (e.name === "chooseControl" || e.name === "chooseCard")) {
+			data.book = { target: seat(parent.target), stage: e.name === "chooseControl" ? "declare" : "return" };
+			// 仅统计本座已经知道的花色，不用全局引擎偷看暗牌。
+			if (data.book.stage === "declare")
+				data.book.known = parent.target
+					.getKnownCards(p)
+					.map(c => get.suit(c, parent.target))
+					.filter(s => lib.suit.includes(s));
+		}
+		if (e.name === "chooseTarget" && parent?.name === "oljianxuan" && Array.isArray(parent.list)) data.repeatAt = parent.list.slice();
+		if (available("olluanji") || available("luanji")) {
+			const volley = new lib.element.VCard({ name: "wanjian", isCard: true });
+			data.volley = game.filterPlayer(t => p.canUse(volley, t, null, e)).map(seat);
+		}
+		if (e.name === "chooseBool" && (parent?.name === "clanqieyi_cost" || e.frequentSkill === "clanqieyi" || offer.prompt.includes("〖切议〗"))) {
+			data.consider = p.getCards("hs").flatMap(c => {
+				if (!lib.suit.includes(get.suit(c, p)) || !lib.filter.cardEnabled(c, p) || !lib.filter.cardUsable(c, p)) return [];
+				const targets = game.filterPlayer(t => p.canUse(c, t, true)).map(seat);
+				return targets.length ? [{ name: get.name(c, p), suit: get.suit(c, p), targets }] : [];
+			});
+		}
+		const stack = e.name === "chooseCard" && parent?.name === "clanqieyi";
+		const judge = e.name === "chooseControl" && parent?.name === "clanjianzhi";
+		if (stack || judge || (play && p.hasSkill("clanqieyi_effect") && p.hasSkill("clanjianzhi"))) {
+			data.tax = {
+				step: stack ? "stack" : judge ? "judge" : "play",
+				suits: [
+					...new Set(
+						p
+							.getHistory("useCard")
+							.map(evt => get.suit(evt.card))
+							.filter(s => lib.suit.includes(s))
+					),
+				],
+			};
+			// 只记本回合亲手放回去的牌。摸牌、判定或再次移牌后不猜牌堆顶。
+			const last = game.getGlobalHistory("everything").findLast(evt => ["lose", "cardsGotoPile", "cardsGotoOrdering", "judge", "draw", "washCard", "showCards", "gain"].includes(evt.name));
+			if (last?.name === "lose" && last.player === p && last.getParent()?.name === "clanqieyi" && last.cards?.length === 1) data.tax.top = get.suit(last.cards[0], false);
+		}
+		if (Object.keys(data).length) (offer.previewPlan ??= {}).sequence = { actor: seat(p), ...data };
+	}
+	/**
+	 * 只在当前询问有对应代价时提供结算信息。装备区的结姻牌必须能交付，
+	 * 手牌则允许弃置。选中后的目标仍以本体此次给出的按钮为准。
+	 * @param {GameEvent} e 当前选择
+	 * @param {object} offer 当前座位的可见菜单
+	 */
+	function skillCost(e, offer) {
+		describeSequence(e, offer);
+		describeExchange(e, offer);
+		describeTactics(e, offer);
+		const p = e.player;
+		const parent = e.getParent();
+		const actor = seat(p);
+		const need = Array.isArray(e.selectCard) ? e.selectCard[0] : e.selectCard;
+		const prompt = offer.prompt;
+		let cost;
+		if (e.name === "chooseTarget" && parent?.name === "wulie") {
+			// 点满后本体可直接确认。体力在提交时一次性扣除，不能等失去体力事件发生才检查上限。
+			const selected = offer.moves.filter(m => m.kind === "target" && m.selected).length;
+			cost = { kind: "wulie", perTarget: 1, selected, limit: p.hp, left: p.hp - selected, next: p.hp - selected - 1 };
+		} else if (e.name === "chooseBool" && /^是否发动〖激昂〗.*失去1点体力并获得/.test(prompt)) {
+			cost = { kind: "oljiang_gain", hp: 1, cards: (prompt.match(/【/g) || []).length };
+		} else if (["chooseBool", "chooseToDiscard"].includes(e.name) && /^是否对.+发动〖胆守〗.*造成1点伤害/.test(prompt)) {
+			// 结束阶段的伤害对象是回合角色。成为牌的目标时的免费摸牌没有这项代价。
+			const target = e.getTrigger?.()?.player || _status.currentPhase;
+			cost = { kind: "xindanshou", target: seat(target), need: e.name === "chooseBool" ? 0 : need };
+		} else if (e.name === "chooseTarget" && /^是否发动〖平寇〗/.test(prompt)) {
+			cost = { kind: "pingkou" };
+		} else if (e.name === "chooseTarget" && prompt === "结营：请选择摸牌的目标") {
+			cost = { kind: "jieying_draw" };
+		} else if (e.name === "chooseTarget" && parent?.name === "new_liyu" && /^请选择一名角色，视为.*对其使用【决斗】/.test(prompt)) {
+			cost = { kind: "new_liyu", source: seat(parent.player) };
+		} else if (e.name === "chooseControl" && /^义绝：即将对.+造成伤害/.test(prompt)) {
+			cost = { kind: "bert_yijue", hp: 1, target: seat(e.getTrigger?.()?.player) };
+		} else if (e.name === "chooseControl" && prompt === "摸两张牌或回复1点体力") {
+			cost = { kind: "drawRecover" };
+		} else if (e.name === "chooseControl" && parent?.name === "rejieyin") {
+			cost = { kind: "rejieyin", target: seat(parent.target), control: true };
+		} else if (e.name === "chooseToDiscard" && parent?.name === "phaseDiscard" && Number.isInteger(need) && need > 0) {
+			cost = { kind: "limit", need };
+		} else if (e.name === "chooseToUse" && e.type === "phase") {
+			const available = key => e.skill === key || (!e.skill && offer.moves.some(m => m.kind === "skill" && m.key === key));
+			// 博览只有一位提供者时，点击借技就会直接扣血。原主自己的选技没有这笔费用。
+			if (available("bolan_g")) {
+				const providers = seats.filter(t => t !== p && t.isIn() && t.hasSkill("bolan")).map(seat);
+				(offer.previewPlan ??= {}).borrow = { actor, skill: "bolan_g", active: e.skill === "bolan_g", hp: 1, left: p.hp - 1, providers };
+			}
+			const blood = ["kurou", "rekurou"].find(available);
+			if (blood) cost = { kind: blood, hp: 1 };
+			if (available("rejieyin")) {
+				const males = seats.filter(t => t !== p && t.isIn() && t.hasSex("male"));
+				const materials = p.getCards("he").map(c => {
+					const zone = get.position(c);
+					const receivers = get.type(c) === "equip" ? males.filter(t => t.canEquip(c)).map(seat) : [];
+					return { label: tr(c), zone, receivers, targets: zone === "e" ? receivers : males.map(seat) };
+				});
+				cost = { kind: "rejieyin", materials };
+			}
+		}
+		if (cost) {
+			const preview = (offer.previewPlan ??= {});
+			preview.cost = { actor, ...cost };
+			preview.hits ??= seats.map(t => t.getHistory("damage").length);
+		}
+		// 只记录公开且仍然生效的防伤标记。烈按伤害次数消耗，大雾不防雷电。
+		if (cost || e.type === "phase" || offer.previewPlan?.exchange?.kind === "strike" || offer.previewPlan?.tactics?.kind === "call" || offer.previewPlan?.intent?.stage === "forced") {
+			const wards = [];
+			for (const t of seats) {
+				if (!t.isIn()) continue;
+				const lie = t.hasSkill("wulie2") ? t.countMark("wulie2") : 0;
+				const fog = t.hasSkill("dawu2") && t.getStorage("dawu2").some(owner => owner.isIn() && owner.hasSkill("dawu3"));
+				if (lie || fog) wards.push({ seat: seat(t), lie, fog });
+			}
+			if (wards.length) (offer.previewPlan ??= {}).wards = wards;
+		}
+	}
+	/**
+	 * 给当前座位估算本回合的后续伤害和下回合前的空手风险。
+	 * 只用公开装备、距离、翻面和已发生的伤害，不假设别人手里有杀或能看见暗牌。
+	 * @param {GameEvent} e 本次选择
+	 * @param {object} offer 只发给本次决策者的操作菜单
+	 */
+	function planAhead(e, offer) {
+		const p = e.player;
+		const parent = e.getParent();
+		const play = e.name === "chooseToUse" && e.type === "phase";
+		const burn = e.name === "chooseToDiscard" && parent?.name === "xinfencheng";
+		const discard = e.name === "chooseToDiscard" && parent?.name === "phaseDiscard";
+		const finish = e.name === "chooseTarget" && /^是否发动〖绝策〗/.test(offer.prompt);
+		const intent = offer.previewPlan?.intent;
+		if (!play && !burn && !discard && !finish && !["forced", "remove"].includes(intent?.stage)) return;
+		const pre = (offer.previewPlan ??= {});
+		const future = (pre.horizon = { actor: seat(p) });
+		pre.hits ??= seats.map(t => t.getHistory("damage").length);
+		if (play || discard || intent?.stage === "remove") {
+			future.blades = seats.filter(t => t !== p && t.isIn() && !t.isTurnedOver() && t.getEquips(1).some(c => c.name === "guding") && t.inRange(p) && lib.filter.targetEnabled({ name: "sha", isCard: true }, t, p)).map(seat);
+		}
+		// 当前装备、次数和距离都按本体规则核对，只考虑移走一匹防御马即可够到的目标。
+		if ((play && !e.skill && offer.moves.some(m => ["guohe", "shunshou"].includes(m.key))) || intent?.stage === "remove") {
+			const targets = seats.filter(t => t !== p && t.isIn() && t.getEquips(3).length && get.distance(p, t) === p.getAttackRange() + 1);
+			const attacks = p.getCards("h", c => get.name(c, p) === "sha");
+			for (const t of targets) {
+				const reach = attacks.filter(c => !p.canUse(c, t, null, true) && p.canUse(c, t, false, true));
+				if (reach.length) (future.reachAfterHorse ??= {})[seat(t)] = reach.length;
+			}
+		}
+		if (play) {
+			if (p.hasSkill("jishe")) future.limit = p.getHandcardLimit();
+			if (e.skill === "zhangba_skill" && ui.selected.cards.length === 2) future.spearColor = get.color(ui.selected.cards, p);
+			if (e.skill === "gongxin" || offer.moves.some(m => m.kind === "skill" && m.key === "gongxin")) future.inspect = seats.filter(t => t !== p && t.isIn() && t.countCards("h")).map(seat);
+			// 用于估算决斗的反伤风险。只统计自己手里仍未选作本次出牌材料的杀。
+			if (pre.intent?.card === "juedou" || offer.moves.some(m => m.key === "juedou")) future.responses = p.countCards("h", c => get.name(c, p) === "sha" && !ui.selected.cards.includes(c));
+			if (pre.intent?.card === "huogong" || pre.convert?.name === "huogong" || offer.moves.some(m => m.key === "huogong")) {
+				const materials = offer.moves.filter(m => m.kind === "card" && (pre.convert?.name === "huogong" || m.key === "huogong")).map(m => ({ label: m.label, card: p.getCards(m.info.zone)[m.info.index] }));
+				if (materials.length) future.fire = firePayments(p, materials);
+			}
+			if (p.hasSkill("qiangwu") || p.hasSkill("qiangwu3")) future.overflow = Math.max(0, p.countCards("h") - p.getHandcardLimit());
+			future.wine = Number(p.storage.jiu) || 0;
+			future.repeat = p.getEquips(1).some(c => c.name === "zhuge") || p.hasSkill("paoxiao");
+			if (!e.skill && !offer.moves.some(m => m.selected)) {
+				const attacks = offer.moves.flatMap(m => {
+					if (m.kind !== "card" || !["sha", "juedou", "huogong"].includes(m.key) || !pre.aims?.[m.label]) return [];
+					return [{ label: m.label, targets: pre.aims[m.label] }];
+				});
+				openings.set(e, attacks);
+			}
+			future.attacks = openings.get(e) || [];
+			if (e.skill === "zhangba_skill" || offer.moves.some(m => m.kind === "skill" && m.key === "zhangba_skill")) {
+				const strike = new lib.element.VCard({ name: "sha", isCard: true });
+				future.spear = game.filterPlayer(t => p.canUse(strike, t, null, e)).map(seat);
+			}
+			if (pre.mieji) {
+				future.follow = p.hasSkill("rejuece");
+				future.draw = drawForecast();
+			}
+		}
+		if (burn || discard) {
+			// 焚城下一家的下限按实际弃牌数递增。区分主动放弃和必须执行的弃牌。
+			const need = Array.isArray(e.selectCard) ? e.selectCard[0] : e.selectCard;
+			if (Number.isInteger(need) && need > 0) {
+				future.payment = { kind: burn ? "fire" : "limit", need, source: seat(parent.player), next: burn ? seat(p.next) : 0 };
+			}
+		}
+		if (finish) future.follow = true;
+	}
 	function offerFor(e, list) {
 		const caption = typeof e.prompt === "string" ? e.prompt : e.type === "phase" ? "出牌阶段" : e.dialog?.querySelector?.(".caption")?.innerText;
 		const prompts = { chooseToDiscard: "请选择要弃置的牌", chooseToGive: "请选择要交出的牌", chooseCard: "请选择牌", chooseButton: "请选择一项", chooseToRespond: "请打出牌", chooseToUse: "请使用牌", chooseTarget: "请选择目标", chooseCardTarget: "请选择牌和目标" };
@@ -849,7 +1228,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		if (!native && mode === "identity" && e.player && !automated.has(seat(e.player))) {
 			const p = e.player;
 			// 仁德选完基本牌后必须指定目标。在仍可取消的这一步用本体的距离与次数规则预览。
-			if (e.name === "chooseButton" && e.getParent()?.name === "rerende") {
+			if (e.name === "chooseButton" && (e.getParent()?.name === "rerende" || (e.getParent()?.type === "phase" && /^龙胆/.test(prompt)))) {
 				const attacks = {};
 				for (const m of list) {
 					if (m.kind !== "button") continue;
@@ -858,7 +1237,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 					const virtual = new lib.element.VCard({ name: link[2], nature: link[3], isCard: true });
 					attacks[m.key] = game.filterPlayer(t => p.canUse(virtual, t, null, true)).map(seat);
 				}
-				offer.previewPlan = { skill: "rerende", attacks };
+				offer.previewPlan = { skill: e.getParent()?.name === "rerende" ? "rerende" : "bert_longdan", attacks };
 			} else if (e.type === "wuxie" && e.info_map) {
 				// 反无懈的响应对象是上一张无懈，判断收益仍要回到原锦囊、本次结算座位和当前生效方向。
 				const map = e.info_map;
@@ -873,6 +1252,41 @@ export default async function preload({ lib, game, get, ui, _status }) {
 					damage: p.getHistory("sourceDamage").reduce((sum, ev) => sum + ev.num, 0),
 					hits: seats.map(t => t.getHistory("damage").length),
 				};
+				// 转化后的伤害属性取决于虚拟牌，不能从用作代价的实体牌推断。
+				const conversion = e.skill && lib.skill[e.skill]?.viewAs;
+				const view = typeof conversion === "function" && ui.selected.cards.length && list.some(m => m.kind === "target") ? get.card() : conversion;
+				if (view?.name) offer.previewPlan.convert = { name: view.name, nature: view.nature };
+				const cost = list.find(m => m.kind === "card" && m.selected);
+				const actual = !e.skill && cost && p.getCards(cost.info.zone)[cost.info.index];
+				const name = view?.name || (actual && get.name(actual, p));
+				if (name && list.some(m => m.kind === "target")) {
+					offer.previewPlan.intent = { stage: "aim", actor: seat(p), card: name, skill: e.skill, nature: view?.nature || (actual ? get.nature(actual, p) : undefined) };
+					if (name === "jiedao" && actual) {
+						// 菜单会把已选项排到末尾，不能按菜单顺序推测谁持刀、谁挨杀。
+						const intent = offer.previewPlan.intent;
+						intent.holder = seat(ui.selected.targets[0]);
+						intent.victim = seat(ui.selected.targets[1]);
+						if (!intent.holder) {
+							intent.reach = {};
+							for (const move of list) {
+								if (move.kind !== "target") continue;
+								const holder = seats[move.key - 1];
+								intent.reach[move.key] = game.filterPlayer(t => lib.card.jiedao.filterAddedTarget(actual, p, t, holder)).map(seat);
+							}
+						}
+					}
+				}
+				if (e.skill === "remieji" || list.some(m => m.kind === "skill" && m.key === "remieji")) {
+					offer.previewPlan.mieji = game.filterPlayer(t => lib.skill.remieji.filterTarget(null, p, t)).map(seat);
+				}
+				if (list.some(m => m.kind === "skill" && m.key === "bert_longdan")) {
+					const strike = new lib.element.VCard({ name: "sha", isCard: true });
+					offer.previewPlan.longdan = game.filterPlayer(t => p.canUse(strike, t, null, e)).map(seat);
+				}
+				if (e.skill === "bert_wusheng" || list.some(m => m.kind === "skill" && m.key === "bert_wusheng")) {
+					const strike = new lib.element.VCard({ name: "sha", isCard: true });
+					offer.previewPlan.strike = game.filterPlayer(t => p.canUse(strike, t, null, e)).map(seat);
+				}
 				// 真人也可能在本次询问中切换到千问。预览只查当前座位可用的实体牌，点选后仍以引擎实际菜单为准。
 				if (!e.skill && !list.some(m => m.selected)) {
 					for (const move of list) {
@@ -889,10 +1303,27 @@ export default async function preload({ lib, game, get, ui, _status }) {
 					const virtual = new lib.element.VCard({ name: "sha", nature: "fire", isCard: true });
 					offer.previewPlan = { ...offer.previewPlan, fire: game.filterPlayer(t => p.canUse(virtual, t, null, true)).map(seat) };
 				}
+			} else if (e.name === "chooseToUse" && e.getParent()?.name === "jiedao" && seat(e.getParent().addedTarget)) {
+				offer.previewPlan = { intent: { stage: "forced", actor: seat(p), card: "jiedao", victim: seat(e.getParent().addedTarget) } };
 			} else if (["chooseTarget", "chooseCard", "chooseToGive"].includes(e.name)) {
 				const owner = e.getParent()?.name;
 				if (["mizhao", "xinwangxi", "kaikang", "fangzhu", "refangzhu", "chooseToCompare"].includes(owner)) offer.previewPlan = { skill: owner };
+				const intent = compareIntent(e, prompt);
+				if (intent) offer.previewPlan = { ...offer.previewPlan, intent };
+			} else if (["gainPlayerCard", "discardPlayerCard"].includes(e.name) && seat(e.target) && ["shunshou", "guohe"].includes(e.getParent()?.name)) {
+				// 只标出公开判定区的按钮。暗手牌不按名称、顺序或花色推断。
+				const judges = e.target.getCards("j");
+				const clear = list.flatMap(m => {
+					if (m.kind !== "button" || m.label.startsWith("暗牌")) return [];
+					const c = (e.dialog || ui.dialog)?.buttons?.[m.key]?.link;
+					return judges.includes(c) && ["lebu", "bingliang"].includes(c.viewAs || c.name) ? [m.key] : [];
+				});
+				offer.previewPlan = { intent: { stage: "remove", actor: seat(p), aim: seat(e.target), clear } };
+			} else if (e.name.startsWith("chooseToMove") && /观星/.test(prompt)) {
+				offer.previewPlan = { intent: { stage: "stack", draw: drawForecast() } };
 			}
+			planAhead(e, offer);
+			skillCost(e, offer);
 		}
 		return offer;
 	}
@@ -1016,6 +1447,8 @@ export default async function preload({ lib, game, get, ui, _status }) {
 						return;
 					}
 					if (_status.auto) ui.click.auto("forced");
+					// 自动点确定会让模型席在预期空过时也发动切议，直接触发结束阶段的谏直。
+					if (!native && mode === "identity" && key === "chooseBool" && e.frequentSkill === "clanqieyi" && !humans.includes(seat(e.player))) e.frequentSkill = false;
 					const useOnline = selectionEvents.has(key) || ((key === "chooseBool" || key === "chooseControl") && !e.dialog && !e.createDialog && !e.sortcard && !e.arrangeSkill && !e.frequentSkill && !e.hsskill);
 					if (sessions.has(e.player) && !direct && useOnline && !e.custom?.replace?.confirm) {
 						if (e.step !== 0) return;

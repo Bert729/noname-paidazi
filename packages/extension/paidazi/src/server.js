@@ -72,6 +72,12 @@ const room = {
 	publicURL: "",
 	status: "",
 	match: null,
+	emotion(from, to, index) {
+		for (const s of sockets) {
+			// 拥堵时丢弃短暂动画，给出牌和重连状态留出带宽。
+			if ((s.host || s.slot) && s.bufferedAmount < 65536) send(s, { type: "emotion", from, to, index });
+		}
+	},
 	save() {
 		const { config, memory, totals, presets, people, pool, contest, draft, profiles } = this;
 		writeFileSync(file + ".tmp", JSON.stringify({ config, memory, totals, presets, people, pool, contest, draft, profiles, taoPackSeen: true, poolVersion }), { mode: 0o600 });
@@ -105,11 +111,13 @@ const room = {
 };
 let revision = 1,
 	guestServer,
-	cloud;
+	cloud,
+	rotation = 0,
+	tablePeople = [];
 if (room.config.url !== defaults.url) room.key = "";
 function bot(i) {
 	const profile = room.profiles[i];
-	const persona = room.people.find(p => p.name === profile?.persona) || room.people[i % room.people.length];
+	const persona = room.people.find(p => p.name === profile?.persona) || room.people.find(p => p.name === tablePeople[i]) || room.people[i % room.people.length];
 	return { name: profile?.name || persona.name, persona, avatar: profile?.avatar || reference[[0, 12, 23, 29, 43, 52, 70, 88][i]], bot: true, auto: false, ready: true, connected: false, model: profile?.model || "", mute: false };
 }
 function stopNetwork() {
@@ -146,6 +154,17 @@ function open(data) {
 	close();
 	room.invite = id();
 	room.watch = !!room.ai && !!data.watch;
+	tablePeople = [];
+	if (process.env.PAIDAZI_LIVELY_CHAT === "1" && format.id === "identity" && room.ai === "configured") {
+		// 同桌重开不换人。新建房间时轮换默认人格，房主指定的席位始终保留。
+		const fixed = room.profiles.slice(0, format.size).map(p => p?.persona);
+		const pool = room.people.filter(p => !fixed.includes(p.name));
+		let next = rotation;
+		for (let i = room.watch ? 0 : 1; i < format.size && pool.length; i++) {
+			if (!fixed[i]) tablePeople[i] = pool[next++ % pool.length].name;
+		}
+		rotation = next;
+	}
 	room.roster = Array.from({ length: format.size }, (_, i) => (i ? emptySlot(i) : bot(i)));
 	if (!room.watch) Object.assign(room.roster[0], { name: str(data.name) || "房主", bot: false, connected: true, ready: true });
 }
@@ -289,8 +308,8 @@ async function handle(ws, d) {
 		room.update();
 		return;
 	}
-	if (d.type === "emotion" && i >= 0 && match?.frame && !match.report && Number.isInteger(d.to) && d.to >= 1 && d.to <= room.roster.length && n !== d.to && Number.isInteger(d.index) && d.index >= 0 && d.index < 4) {
-		for (const s of sockets) if (s.host || s.slot) send(s, { type: "emotion", to: d.to, index: d.index, from: n });
+	if (d.type === "emotion") {
+		if (i >= 0) match?.emotions.receive(n, d.to, d.index);
 		return;
 	}
 	if (d.type === "pile" && match?.frame) {

@@ -90,6 +90,10 @@ function eventSummary(e) {
 // 固定的公开技能放在最前面，便于同一推理槽复用前缀。只压缩重复字段，保留每个可选操作。
 function fastInput(m, v, input) {
 	const recent = m.recent.filter(e => e.kind !== "chat");
+	const used = recent.at(-1);
+	const attack = v.prompt?.includes("〖贯石斧〗") && recent.findLast(e => e.kind === "phase" || (e.kind === "useCard" && e.from === v.seat));
+	// 仅沿用本人刚刚排过的牌。中间任何未能追踪的事件都可能改变牌堆，不向引擎查询暗牌。
+	const arranged = m.arranged && used?.kind === "useCard" && used.seq === m.arranged.seq + 1 && v.prompt?.includes("〖知喻〗") ? { top: m.arranged.suit, played: used.played?.suit, by: used.from } : undefined;
 	const important = m.history.filter(e => e.kind !== "chat" && !recent.includes(e)).slice(-6);
 	const table = v.board.map(p => {
 		const role = p.n === v.seat ? "你·" + input.self.role : identities[p.role];
@@ -121,7 +125,9 @@ function fastInput(m, v, input) {
 				? {
 						estimates: guesses(m, v),
 						visible: v.board.map(p => [p.n, p.dead, p.role, p.hp, p.max, p.judge]),
-						situation: v.board.map(p => ({ n: p.n, name: p.short, linked: p.linked, turned: p.turned, count: p.count, equip: p.equip, skills: p.skillIds })),
+						situation: v.board.map(p => ({ n: p.n, name: p.short, linked: p.linked, turned: p.turned, count: p.count, equip: p.equip, skills: p.skillIds, sex: p.sex, armor: p.armor })),
+						arranged,
+						strikeTarget: attack?.played?.name === "sha" && attack.targets?.length === 1 ? attack.targets[0] : undefined,
 						preview: v.previewPlan,
 						phase: v.phase,
 						hero: v.board[v.seat - 1].hero,
@@ -193,6 +199,7 @@ export class Models {
 		}
 		// 非主公同时选将时按并发限制排队。等待期间不占接口超时额度。
 		if (!chat && c.mode === "pure") {
+			if (this.jobs >= c.concurrency && this.talking) this.talking.abort();
 			while (this.jobs >= c.concurrency && !this.abort.signal.aborted && !seatControl?.signal.aborted) await wait(40);
 			if (this.abort.signal.aborted || seatControl?.signal.aborted) return;
 		}
@@ -208,7 +215,7 @@ export class Models {
 			return;
 		}
 		// 分配发言机会时只提供公开桌面。真正组织语言时，仅加入被选中座位自己的信息。
-		const input = routing ? v : playerInput(m, v, c, conversation);
+		const input = routing ? v : chat && conversation?.social ? { player: m.seat, persona: m.persona, turn: v.turn, round: v.round, conversation } : playerInput(m, v, c, conversation);
 		if (!chat) {
 			input.event = v.event;
 			input.prompt = v.prompt;
@@ -233,7 +240,7 @@ export class Models {
 		const fast = !chat && c.mode === "pure" && c.fast;
 		const payload = fast ? fastInput(m, v, input) : input;
 		const format = { index: 0, target: 0, suspect: 0, plan: "", reason: "", alternative: null, tradeoff: "", ...(conversation ? { say: "" } : {}) };
-		const prompt = fast ? (input.effect ? targetPrompt(input) : fastPrompt) : routing ? tablePrompt : chat ? rules + speechPrompt + '格式 {"say":"","purpose":""}。即使轮到你发言，也可以不说。purpose 用一句话概括交流目的或沉默原因，仅用于赛后复盘。' : rules + movePrompt + (conversation ? speechPrompt + "你的公开发言必须和当前选项一致，复盘内容不对外公开。" : "") + "格式 " + JSON.stringify(format);
+		const prompt = fast ? (input.effect ? targetPrompt(input) : fastPrompt) : routing ? tablePrompt : chat ? rules + speechPrompt + '格式 {"say":"","purpose":"","emotion":""}。emotions 是你最近收到的互动表情，from 为发送者，items 为连发合计。表情不代表阵营。回复真人聊天时可用 emotion 向说话者发送鲜花、鸡蛋、酒杯或拖鞋，不发就留空。即使轮到你发言也可以沉默。purpose 简述交流目的，仅用于复盘。' : rules + movePrompt + (conversation ? speechPrompt + "你的公开发言必须和当前选项一致，复盘内容不对外公开。" : "") + "格式 " + JSON.stringify(format);
 		const cap = fast ? 320 : routing ? 96 : chat ? 172 : conversation ? 480 : 380;
 		const messages = [
 			{ role: "system", content: prompt },
@@ -285,9 +292,17 @@ export class Models {
 			else book(bound, cap, true);
 			if (result.choices?.[0]?.finish_reason === "length") throw Error("模型输出被截断");
 			const answer = JSON.parse(text);
-			if (!chat && fast && ["evidence12", "evidence13"].includes(result.model)) decision.source = "决策层";
+			if (!chat && fast && /^evidence(?:09-stable|1\d|2[0-2]|25)$/.test(result.model)) {
+				decision.source = "决策层";
+				decision.policy = result.model;
+			}
+			if (!chat && fast && result.model === "qwen3-4b-focus25") decision.model = result.model;
 			if (controller?.signal.aborted || this.abort.signal.aborted) return;
-			if (chat) decision.purpose = clamp(answer?.purpose, 70);
+			if (chat) {
+				decision.purpose = clamp(answer?.purpose, 70);
+				decision.provider = clamp(result.model, 60);
+				if (!routing && typeof answer?.emotion === "string") decision.emotion = answer.emotion;
+			}
 			if (routing) return v.eligible.includes(answer?.speaker) ? answer.speaker : 0;
 			if (chat) return speechText(answer?.say);
 			if (fast && typeof answer?.action === "string" && answer.index === undefined) {
@@ -351,8 +366,17 @@ export class Models {
 			m.lastId = v.id;
 			m.clicks = [];
 		}
+		if (fast && v.previewPlan?.cost?.kind === "rejieyin") {
+			// 只记本次询问中明确撤掉的材料，不能把换目标、下一回合的同名牌也排除。
+			const rejected = [];
+			for (const { rejected: item } of m.clicks) {
+				if (item && !rejected.some(card => card.label === item.label && card.zone === item.zone)) rejected.push(item);
+			}
+			if (rejected.length) v = { ...v, previewPlan: { ...v.previewPlan, cost: { ...v.previewPlan.cost, rejected } } };
+		}
 		const state = pure ? JSON.stringify([v.prompt, v.skill, v.moves.map(x => [x.kind, x.label, x.selected])]) : "";
 		const visits = m.clicks.filter(x => x.state === state);
+		const exclusions = (v.cancelledCards?.length || 0) + (v.cancelledSkills?.length || 0) + (v.previewPlan?.cost?.rejected?.length || 0);
 		const repeated = fast && visits.length ? visits.at(-1) : null;
 		// 攻心只处理一张红桃。按引擎允许的起点、牌序和终点构造完整操作，避免反复移动或给对方整理手牌。
 		const gongxin = fast && v.event === "chooseToMove_new" && v.prompt === "攻心" && !v.moves.some(x => x.kind === "ok");
@@ -374,17 +398,53 @@ export class Models {
 			v = { ...v, moves: engineIndices.map(i => v.moves[i]) };
 			if (repeated) v.repeated = "上次点击「" + repeated.action + "」后退回了同一选择，请尝试其他选项，避免循环。";
 		}
+		const borrow = v.previewPlan?.borrow;
+		let guarded = false;
+		let borrowRisk;
+		if (borrow && borrow.actor === m.seat) {
+			const beliefs = guesses(m, v);
+			// 借来的技能由提供者挑选。身份未明时不能把对方当成一定会帮忙的同伴。
+			const hostile = n => {
+				if (v.role === "fan") return v.board[n - 1]?.role === "zhu" || beliefs[n]?.zhong >= 80;
+				return ["zhu", "zhong"].includes(v.role) && (beliefs[n]?.fan >= 80 || beliefs[n]?.nei >= 80);
+			};
+			if (borrow.left <= 0) borrowRisk = "借技先失去体力会进入濒死，放弃借技";
+			else if (borrow.providers.length && borrow.providers.every(hostile)) borrowRisk = "不花体力让敌方替自己选技能";
+		}
+		if (borrowRisk) {
+			// 只过滤本次需付费的技能。保留原始下标，避免把后面的结束回合点成博览。
+			const safe = v.moves.flatMap((move, i) => {
+				const keep = borrow.active ? ["cancel", "end"].includes(move.kind) : move.kind !== "skill" || move.key !== borrow.skill;
+				return keep ? [i] : [];
+			});
+			if (safe.length && safe.length < v.moves.length) {
+				guarded = true;
+				engineIndices = safe.map(i => engineIndices?.[i] ?? i);
+				v = { ...v, moves: safe.map(i => v.moves[i]) };
+			}
+		}
 		m.tries = m.clicks.length + 1;
 		const important = v.event === "chooseCharacter" || (v.phase && m.plannedTurn !== m.turn) || /濒死|救|发动|拼点/.test(v.prompt) || v.event === "chooseControl";
 		const consult = m.tries <= 2 && (important || (this.config.mode === "deep" && !v.moves.some(x => x.selected))) && (!v.phase || m.tries === 1);
 		const issues = [];
+		let blockedMs = 0;
 		let decision = {};
 		// 选牌时尚不知道合法目标。等引擎列出实际选项再让模型决定，不复用预填座号。
 		let index;
-		if (v.moves.length > 1 && this.config.mode !== "local" && (pure || consult)) {
+		const leave = fast && v.phase && v.skill === "长标" && !v.moves.some(x => x.selected) && m.clicks.at(-1)?.abandoned === v.skill ? v.moves.findIndex(x => x.kind === "cancel") : -1;
+		if (leave >= 0) {
+			// 退回材料菜单后直接退出这次转化，避免再次枚举同一批无效目标。
+			index = leave;
+			decision = { source: "决策层", policy: "sequence", reason: "撤销材料后退出长标，保留其余出牌机会" };
+		} else if (guarded && (borrow.active || v.moves.length === 1)) {
+			index = Math.max(
+				0,
+				v.moves.findIndex(move => move.kind === "cancel")
+			);
+			decision = { source: "决策层", policy: "borrow", reason: borrowRisk };
+		} else if (v.moves.length > 1 && this.config.mode !== "local" && (pure || consult)) {
 			if (v.phase) m.plannedTurn = m.turn;
 			// 同一菜单有新的已排除项时，允许决策层从剩余选项中收尾。重复同一轮排除结果仍会触发保护。
-			const exclusions = (v.cancelledCards?.length || 0) + (v.cancelledSkills?.length || 0);
 			let looping = pure && visits.length >= 3 && (!exclusions || visits.some(x => x.exclusions === exclusions));
 			for (;;) {
 				decision = {};
@@ -397,7 +457,9 @@ export class Models {
 				issues.push(reason);
 				if (fast && issues.length === 1 && this.config.url.startsWith("http://") && /^(模型|网络请求失败)/.test(reason)) continue;
 				if (!onBlocked) throw Error(reason);
+				const waiting = Date.now();
 				const command = await onBlocked(reason);
+				blockedMs += Date.now() - waiting;
 				if (command === "handback") return null;
 				if (this.abort.signal.aborted) return 0;
 				if (command === "localOnce") {
@@ -420,12 +482,18 @@ export class Models {
 			m.skillMenu.pending = null;
 		}
 		if (fast && v.phase && !v.skill && move.kind === "card" && move.selected && v.moves.filter(x => x.selected).length === 1) m.skillMenu?.cards.add(move.label);
-		m.clicks.push({ state, exclusions: (v.cancelledCards?.length || 0) + (v.cancelledSkills?.length || 0), action: (move.selected ? "撤销 " : "") + move.label, original: engineIndices?.[chosen] ?? chosen, submitMove: placements.length > 0 && move.kind === "move" });
+		m.clicks.push({ state, exclusions, action: (move.selected ? "撤销 " : "") + move.label, original: engineIndices?.[chosen] ?? chosen, submitMove: placements.length > 0 && move.kind === "move" });
+		if (fast && v.phase && v.skill === "长标" && move.kind === "card" && move.selected) m.clicks.at(-1).abandoned = v.skill;
+		if (v.previewPlan?.cost?.kind === "rejieyin" && move.kind === "card" && move.selected) m.clicks.at(-1).rejected = { label: move.label, zone: move.info?.zone };
 		if (v.phase && !move.selected) {
 			if (move.kind === "card") m.skipped.add(move.label);
 			if (move.kind === "skill") m.skipped.add(move.key);
 		}
-		const entry = { round: v.round, event: v.event, action: move.label, via: index == null ? "本地" : "模型", ms: Date.now() - start };
+		const entry = { round: v.round, event: v.event, action: move.label, via: index == null ? "本地" : decision.source || "模型", ms: Date.now() - start - blockedMs };
+		if (blockedMs) entry.blockedMs = blockedMs;
+		if (v.event === "chooseButton" && v.prompt?.startsWith("图谶：选择放在牌堆最上方") && move.kind === "button") {
+			m.arranged = { seq: m.recent.at(-1)?.seq, suit: move.info?.suit || move.label.match(/[♣♠♦♥]/)?.[0] };
+		}
 		entry.guesses = guesses(m, v);
 		entry.prompt = clamp(v.prompt, 100);
 		if (move.kind === "target") entry.card = clamp(v.moves.find(x => x.kind === "card" && x.selected)?.label || v.skill, 65);
@@ -435,7 +503,7 @@ export class Models {
 			if (m.scores?.length && (m.scores[0][0] === move.label || move.kind === "end")) entry.scores = m.scores;
 			if (decision.fallback) entry.fallback = decision.fallback;
 		} else {
-			entry.model = this.roster[m.seat - 1].model || this.config.model;
+			if (!decision.source) entry.model = this.roster[m.seat - 1].model || this.config.model;
 			Object.assign(entry, decision);
 		}
 		if (issues.length) entry.issues = issues;
@@ -446,6 +514,14 @@ export class Models {
 			entry.selected = v.moves.flatMap((x, i) => (x.selected ? [i] : []));
 			if (engineIndices) entry.engineIndices = engineIndices;
 			if (v.previewPlan?.aims) entry.aims = v.previewPlan.aims;
+			if (v.previewPlan?.intent) entry.intent = v.previewPlan.intent;
+			if (v.previewPlan?.cost) entry.skillCost = v.previewPlan.cost;
+			if (borrow) entry.borrow = { ...borrow, guarded, reason: borrowRisk };
+			if (v.previewPlan?.exchange) entry.exchange = v.previewPlan.exchange;
+			if (v.previewPlan?.tactics) entry.tactics = v.previewPlan.tactics;
+			if (v.previewPlan?.sequence) entry.sequence = v.previewPlan.sequence;
+			if (v.previewPlan?.wards) entry.wards = v.previewPlan.wards;
+			if (v.previewPlan?.horizon) entry.horizon = { ...v.previewPlan.horizon, hits: v.previewPlan.hits };
 			if (v.cancelledCards) entry.cancelledCards = v.cancelledCards;
 			if (v.skill) entry.skill = v.skill;
 		}

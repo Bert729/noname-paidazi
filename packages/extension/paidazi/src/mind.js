@@ -12,7 +12,12 @@ export const personas = [
 	["赌狗", "偏爱判定、拼点和极限操作，敢于赌牌", 9, 7],
 ].map(([name, style, risk, talk]) => ({ name, style, risk, talk }));
 export function mind(seat, persona, past = []) {
-	return { seat, persona, past, recent: [], history: [], lordMoves: [], grudge: {}, votes: {}, plan: "", target: 0, turn: 0, lastId: null, tries: 0, skipped: new Set(), trace: [], mistakes: 0 };
+	return { seat, persona, past, recent: [], history: [], lordMoves: [], grudge: {}, votes: {}, protection: {}, pressure: {}, gifts: {}, plan: "", target: 0, turn: 0, lastId: null, tries: 0, skipped: new Set(), trace: [], mistakes: 0 };
+}
+// 只给亲眼看到的保护少量权重。内奸也需要保主，同一个人反复保护不能无限刷信用。
+function credit(m, actor, target, lord) {
+	if (!actor || actor === target || (target !== lord && target !== m.seat)) return;
+	m.protection[actor] = Math.min(0.8, (m.protection[actor] || 0) + 0.3);
 }
 export function learn(m, e, board) {
 	const lord = board.find(x => x.role === "zhu")?.n;
@@ -41,8 +46,55 @@ export function learn(m, e, board) {
 		}
 	}
 	const v = m.votes;
+	if (e.kind === "useSkill" && e.text === "镇卫") credit(m, e.from, e.to, lord);
+	if (e.kind === "link" && e.text === "解除连环") {
+		const source = m.recent.findLast(t => t.kind !== "link" && t.kind !== "chat");
+		if (source?.played?.name === "tiesuo" && source.targets?.includes(e.from)) credit(m, source.from, e.from, lord);
+	}
+	const lastFour = board.length === 8 && board.filter(p => p.dead && p.role === "fan").length === 4;
+	// 只记自己收到的主动赠牌。多人分配的一次发动不按张数或动画次数反复加分。
+	if (e.kind === "give" && e.transfer === "gift" && e.to === m.seat && e.from && e.from !== m.seat && e.from !== lord && e.amount > 0) {
+		const old = m.gifts[e.from];
+		const weight = Math.min(1.8, 0.3 + 0.5 * e.amount);
+		const same = old && old.round === e.round;
+		m.gifts[e.from] = { round: e.round, weight: same ? Math.max(old.weight, weight) : weight, total: Math.min(3.6, (old?.total || 0) + (same ? Math.max(0, weight - old.weight) : weight)) };
+	}
+	// 顺拆有可能解除乐或兵粮。在不知道实际摘走哪张牌时不把它当成主动攻击。
+	if (e.kind === "useCard" && ["shunshou", "guohe"].includes(e.played?.name) && (e.mayClear || board[e.to - 1]?.judge?.some(t => /乐不思蜀|兵粮寸断/.test(t)))) return;
+	if (e.to === m.seat && e.kind === "useCard" && e.targets?.length === 1 && ["sha", "juedou", "huogong", "lebu", "bingliang"].includes(e.played?.name)) delete m.gifts[e.from];
+	if (lastFour && e.from && e.from !== lord && e.from !== m.seat) {
+		// 四反已亮，攻击尚未亮身份的第三人不能证明谁是内奸。只记指向自己或主公的主动行为。
+		// 同一刀只算一次，不把伤害、铁索传导或被迫出的借刀杀当成新的站边证据。
+		if (e.kind === "damage") return;
+		if (e.kind === "useCard") {
+			const name = e.played?.name;
+			const victim = name === "jiedao" ? e.addedTargets?.[0] : e.to;
+			if (victim !== lord && victim !== m.seat) return;
+			if (name === "sha") {
+				const last = m.recent.slice(0, -1).findLast(t => t.kind === "useCard" || t.kind === "phase");
+				if (last?.played?.name === "jiedao" && last.to === e.from && last.addedTargets?.includes(victim)) return;
+			}
+			// 拆顺可能帮忙解除判定，缺少实际移走的牌时不据此定罪。
+			if (["sha", "juedou", "huogong", "bingliang", "lebu", "jiedao"].includes(name) && e.targets?.length === 1) {
+				m.pressure[e.from] = Math.min(3, (m.pressure[e.from] || 0) + (victim === lord ? 1.25 : 0.55));
+			}
+			return;
+		}
+	}
 	const attack = e.kind === "damage" || (e.kind === "useCard" && /杀|决斗|过河拆桥|顺手牵羊|乐不思蜀/.test(e.text));
 	if (!e.from || !e.to || e.from === e.to || (!attack && e.kind !== "recover")) return;
+	// 兴衰依次结算。主公已脱离濒死后的追加回复不能与救命桃等权。
+	if (e.viaSkill === "xingshuai" && e.kind === "recover" && e.to === lord && e.beforeHp > 0) {
+		credit(m, e.from, lord, lord);
+		return;
+	}
+	// 曾长期保主也不能抹掉后来主动对主公的攻击。借刀迫使的杀不据此撤销保护记录。
+	if (!lastFour && e.to === lord && e.kind === "useCard" && e.targets?.length === 1 && ["sha", "juedou", "huogong"].includes(e.played?.name)) {
+		const previous = m.recent.slice(0, -1).findLast(t => t.kind === "useCard" || t.kind === "phase");
+		if (e.played.name === "sha" && previous?.played?.name === "jiedao" && previous.to === e.from && previous.addedTargets?.includes(lord)) return;
+		if (v[e.from] < -1) v[e.from] = -1;
+		delete m.protection[e.from];
+	}
 	// 四反明置后，只要还有第三人，救濒死主公也是内奸的胜利条件。保留公开记录，不重复算作表忠和私人恩情。
 	const lateHeal = e.kind === "recover" && e.to === lord && board.length === 8 && board.filter(p => !p.dead).length > 2 && board.filter(p => p.dead && p.role === "fan").length === 4;
 	if (lateHeal) {
@@ -66,7 +118,9 @@ export function guesses(m, v) {
 	const candidates = [];
 	for (const p of v.board) {
 		if (p.n === m.seat || p.role) continue;
-		const x = Math.max(-4, Math.min(4, (m.votes[p.n] || 0) + (m.grudge[p.n] || 0) * (v.role === "fan" ? -0.4 : 0.35)));
+		let x = Math.max(-4, Math.min(4, (m.votes[p.n] || 0) + (m.grudge[p.n] || 0) * (v.role === "fan" ? -0.4 : 0.35)));
+		// 反贼亲自收到支援时，降低对方是忠臣的置信度。赠牌本身不足以认定同伙。
+		if (v.role === "fan" && x < 0) x = Math.min(0, x + (m.gifts[p.n]?.total || 0));
 		const a = remain.zhong * Math.exp(-x),
 			b = remain.fan * Math.exp(x),
 			c = remain.nei * (m.persona.name === "阴谋论者" ? 1.7 : 1);
@@ -74,7 +128,10 @@ export function guesses(m, v) {
 		const zhong = Math.round((100 * a) / total),
 			fan = Math.round((100 * b) / total);
 		result[p.n] = { zhong, fan, nei: Math.max(0, 100 - zhong - fan) };
-		if (lastSpy && !p.dead) candidates.push({ n: p.n, weight: Math.exp(x) });
+		if (lastSpy && !p.dead) {
+			const score = x + (m.pressure[p.n] || 0) - (m.protection[p.n] || 0);
+			candidates.push({ n: p.n, weight: Math.exp(score) });
+		}
 	}
 	if (candidates.length) {
 		// 四反已亮，未明身份中恰有一个内奸。按相对权重归一，再用最大余数法分配舍入差。

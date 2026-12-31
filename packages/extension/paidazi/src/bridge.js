@@ -88,6 +88,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			count: p.countCards("h"),
 			equip: p.getCards("e").map(tr),
 			gear: p.getCards("e").map(card),
+			cargo: p.countCards("s", c => c.hasGaintag("muniu")),
 			delayed: p.getCards("j").map(c => ({ ...card(c), name: c.viewAs || c.name })),
 			judge: p.getCards("j").map(c => tr(c.viewAs || c)),
 			skillIds: p.name ? p.getSkills().filter(s => lib.translate[s + "_info"] && (!lib.skill[s]?.charlotte || (mode === "doudizhu" && ["feiyang", "bahu"].includes(s)))) : [],
@@ -336,7 +337,17 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			}
 			if (!busy) send({ type: "sync", ...state() });
 		}
-		if (stage !== (["link", "turnOver", "changeHp", "showCards", "draw", "gain"].includes(kind) ? "end" : "begin")) return;
+		if (stage !== (["link", "turnOver", "changeHp", "showCards", "draw", "gain", "moveCard"].includes(kind) ? "end" : "begin")) return;
+		if (kind === "moveCard") {
+			// 设变可跳过选牌步骤。结算后只记录公开装备的实际去向，不从点击顺序推断。
+			const { card: moved, position, targets } = e.result || {};
+			if (e.getParent()?.name !== "shebian" || position !== "e" || !moved || targets?.length !== 2 || !targets[1].getCards("e").includes(moved)) return;
+			seen.add(e);
+			const item = tr(moved.name);
+			log("skillChoice", e.player, targets[1], "设变 · " + item + "从" + seat(targets[0]) + "号移至" + seat(targets[1]) + "号");
+			Object.assign(pending.at(-1), { viaSkill: "shebian", origin: seat(targets[0]), item });
+			return;
+		}
 		if (kind === "draw" && (!e.result?.length || e.cancelled)) return;
 		if (kind === "gainPlayerCard") {
 			const parent = e.getParent();
@@ -359,6 +370,10 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				if (cause.name === "recover") {
 					const group = cause.getParent()?.name === "taoyuan" || cause.card?.name === "taoyuan";
 					pending.at(-1).recovery = group ? "group" : e.originalHp <= 0 && e.player.hp > 0 ? "rescue" : "heal";
+					if (cause.getParent()?.name === "xingshuai") {
+						pending.at(-1).viaSkill = "xingshuai";
+						pending.at(-1).beforeHp = e.originalHp;
+					}
 				}
 				if (cause.nature) pending.at(-1).nature = cause.nature;
 				if (e.hujia) pending.at(-1).armor = e.hujia;
@@ -384,6 +399,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			if (kind === "useCard" && e.targets?.length) pending.at(-1).targets = e.targets.map(seat).filter(Boolean);
 			if (kind === "useCard" && e.card?.name) {
 				const play = pending.at(-1);
+				if (["shunshou", "guohe"].includes(e.card.name) && e.targets?.length === 1 && e.targets[0].getCards("j").some(c => ["lebu", "bingliang"].includes(c.viewAs || c.name))) play.mayClear = true;
 				play.playId = ++playId;
 				plays.set(e, play);
 				// 借刀杀人的第二个目标在本体 useCard 创建时已从 targets 拆出。
@@ -868,6 +884,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const stage = pair ? "compare" : replace ? "replace" : prompt.includes("交给谁") ? "gift" : "opponent";
 		const actor = duel?.player || parent.player;
 		const intent = { stage, actor: seat(actor), opponent: seat(duel?.target), small: !!duel?.small };
+		if (parent?.name === "quhu") intent.skill = "quhu";
 		if (dragon) {
 			intent.skill = "bert_longdan";
 			const use = parent.getParent();
@@ -1018,6 +1035,87 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		const play = e.name === "chooseToUse" && e.type === "phase";
 		const available = key => play && (e.skill === key || (!e.skill && offer.moves.some(m => m.kind === "skill" && m.key === key)));
 		const data = {};
+		if (e.name === "chooseBool" && /^进趋：/.test(offer.prompt)) {
+			const before = p.countCards("h");
+			const limit = p.getHistory("custom", evt => evt.qizhi === true).length;
+			data.jinqu = { before, limit, keep: Math.min(before + 2, limit), discard: Math.max(0, before + 2 - limit) };
+			offer.prompt = "进趋：本回合发动奇制" + limit + "次，现有" + before + "张手牌。是否摸两张，随后只保留至多" + limit + "张？";
+		}
+		if (e.name === "chooseBool" && parent?.name === "xingshuai" && seat(e.target)) {
+			data.xingshuai = { recipient: seat(e.target), recover: 1, damage: 1, after: p.hp - Math.max(0, 1 - (p.hujia || 0)) };
+			offer.prompt = "兴衰：" + offer.prompt + "此次濒死结算后，你将受到1点伤害。";
+		}
+		if (available("mingjian")) data.mingjian = { active: e.skill === "mingjian", give: p.countCards("h"), extraSha: 1, extraLimit: 1 };
+		if (parent?.name === "moveCard" && parent.getParent()?.name === "shebian" && ["chooseTarget", "chooseButton"].includes(e.name)) {
+			// 先确认有接收方能装备，再决定是否移动。只公开装备区和可到达座位。
+			data.shebian = seats
+				.filter(t => t.isIn())
+				.flatMap(t =>
+					t
+						.getCards("e", c => parent.filter(c))
+						.map(c => ({
+							from: seat(t),
+							card: tr(c),
+							to: seats.filter(u => u !== t && u.isIn() && u.canEquip(c, parent.canReplace)).map(seat),
+						}))
+				);
+			if (e.name === "chooseButton") data.movePair = [seat(e.targets0), seat(e.targets1)];
+		}
+		if (e.name === "discardPlayerCard" || e.name === "gainPlayerCard") {
+			if (seat(e.target)) data.strip = { victim: seat(e.target), redraw: parent?.name === "qizhi", inRange: p.inRange(e.target) };
+		}
+		// 先确认可送达的人，再让模型选牌。选牌之后仍以引擎实际给出的目标为准。
+		if (e.name === "chooseCardTarget" && /〖清俭〗/.test(offer.prompt)) {
+			data.gift = { skill: "qingjian", recipients: seats.filter(t => t !== p && t.isIn()).map(seat), turn: seat(_status.currentPhase) };
+		}
+		if (e.name === "chooseBool" && /跳过摸牌阶段.*对自己造成1点伤害/.test(offer.prompt)) {
+			data.selfHit = { skill: "shiming", after: p.hp - Math.max(0, 1 - (p.hujia || 0)), armor: p.hujia || 0, retaliation: p.hasSkill("reganglie") || p.hasSkill("ganglie") };
+		}
+		if (e.name === "chooseBool" && /〖刚烈〗/.test(offer.prompt)) {
+			const hit = e.getTrigger?.() || e.getParent("damage", true);
+			if (hit?.name === "damage") data.retaliation = { source: seat(hit.source), victim: seat(hit.player), amount: hit.num };
+		}
+		// 精策扣置后，即使预测成功也只变成“策”。只数公开的同势力角色，不查别人有无响应牌。
+		const forecast = e.name === "chooseCard" && parent?.name === "tao_jingce_cost";
+		if (forecast || (play && ["zhiheng", "rezhiheng", "lijian", "sanyao"].includes(e.skill))) {
+			const lord = game.zhu;
+			const calls = [];
+			if (lord && lord !== p && lord.isIn()) {
+				for (const [skill, group, response] of [
+					["hujia", "wei", "闪"],
+					["jijiang", "shu", "杀"],
+				]) {
+					if (p.group === group && (lord.hasZhuSkill(skill) || lord.hasZhuSkill("re" + skill))) {
+						calls.push({ skill, response, eligible: seats.filter(t => t !== lord && t.isIn() && t.group === group).map(seat) });
+					}
+				}
+			}
+			if (forecast) data.forecast = { turn: seat(_status.currentPhase), returnsToHand: false, calls };
+			else if (calls.length) data.calls = calls;
+		}
+		// 驱虎拼点胜利后，拼点对手是伤害来源，此时选择的才是受伤者。
+		if (e.name === "chooseTarget" && parent?.name === "quhu" && e.source) data.tiger = { source: seat(e.source), stage: "damage" };
+		if (available("quhu")) {
+			data.tiger = { stage: "compare", victims: {} };
+			for (const t of seats) {
+				if (t.isIn() && t !== p && t.hp > p.hp && p.canCompare(t)) data.tiger.victims[seat(t)] = seats.filter(v => v !== t && v.isIn() && t.inRange(v)).map(seat);
+			}
+		}
+		if (e.name === "chooseTarget" && parent?.name === "huaiyi") data.seize = { actor: seat(p), extraCostAfter: 1 };
+		if (available("sanyao")) data.rumor = seats.filter(t => t.isIn() && t.isMaxHp()).map(seat);
+		if (available("mingce") || available("lijian")) {
+			const kind = e.skill || (available("mingce") ? "mingce" : "lijian");
+			const first = ui.selected.targets[0];
+			data.chain = { kind, first: seat(first), stage: kind === "mingce" ? (first ? "victim" : "recipient") : first ? "challenger" : "respondent" };
+			if (!first && kind === "mingce") {
+				// 不预判对方选出杀还是摸牌。只检查收牌人能否指定第二个目标。
+				data.chain.reach = {};
+				for (const t of seats) {
+					if (t !== p && t.isIn()) data.chain.reach[seat(t)] = seats.filter(v => v !== t && v.isIn() && t.inRange(v)).map(seat);
+				}
+			}
+		}
+		if (e.name === "chooseControl" && parent?.name === "mingce" && e.target) data.chain = { kind: "mingce", stage: "use", victim: seat(e.target) };
 		// 长标无距离限制，普通杀的可达范围不能拿来判断长标有没有目标。
 		if (available("changbiao")) {
 			const strike = new lib.element.VCard({ name: "sha", changbiao: true, isCard: true });
@@ -1250,7 +1348,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 				const root = map._source || map;
 				if (root.target && !root.multitargets && root.card && (map.state === 1 || map.state === -1)) {
 					offer.previewPlan = {
-						counter: { card: root.card.viewAs || root.card.name, from: seat(root.player), to: seat(root.target), judge: !!root.isJudge, respondingTo: seat(map.player), state: map.state },
+						counter: { card: root.card.viewAs || root.card.name, from: seat(root.player), to: seat(root.target), judge: !!root.isJudge, respondingTo: seat(map.player), state: map.state, delayed: root.target.getCards("j").map(c => c.viewAs || c.name) },
 					};
 				}
 			} else if (e.type === "phase" && e.name === "chooseToUse") {
@@ -1430,7 +1528,7 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		}
 		for (const key of ["wuguContentBefore", "wuguContentAfter"]) game.globalEventHandlers.pushHandler(key, harvestStep);
 		game.globalEventHandlers.pushHandler("judge", judgeStep);
-		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "changeHp", "die", "dying", "useSkill", "logSkillBegin", "gainPlayerCard", "discard", "showCards", "draw", "gain"]) game.globalEventHandlers.pushHandler(key, record);
+		for (const key of ["link", "turnOver", "useCard", "respond", "phase", "changeHp", "die", "dying", "useSkill", "logSkillBegin", "gainPlayerCard", "discard", "showCards", "draw", "gain", "moveCard"]) game.globalEventHandlers.pushHandler(key, record);
 		for (const key of ["chooseToCompare", "chooseToCompareMultiple", "chooseToCompareMeanwhile"]) game.globalEventHandlers.pushHandler(key, compareStep);
 		for (const [name, label] of Object.entries({ phaseZhunbei: "准备", phaseJudge: "判定", phaseDraw: "摸牌", phaseUse: "出牌", phaseDiscard: "弃牌", phaseJieshu: "结束" })) {
 			game.globalEventHandlers.pushHandler(name, (_event, { state: stage }) => {

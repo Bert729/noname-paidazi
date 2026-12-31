@@ -125,7 +125,7 @@ function fastInput(m, v, input) {
 				? {
 						estimates: guesses(m, v),
 						visible: v.board.map(p => [p.n, p.dead, p.role, p.hp, p.max, p.judge]),
-						situation: v.board.map(p => ({ n: p.n, name: p.short, linked: p.linked, turned: p.turned, count: p.count, equip: p.equip, skills: p.skillIds, sex: p.sex, armor: p.armor })),
+						situation: v.board.map(p => ({ n: p.n, name: p.short, linked: p.linked, turned: p.turned, count: p.count, equip: p.equip, cargo: p.cargo || 0, skills: p.skillIds, sex: p.sex, armor: p.armor })),
 						arranged,
 						strikeTarget: attack?.played?.name === "sha" && attack.targets?.length === 1 ? attack.targets[0] : undefined,
 						preview: v.previewPlan,
@@ -199,8 +199,11 @@ export class Models {
 		}
 		// 非主公同时选将时按并发限制排队。等待期间不占接口超时额度。
 		if (!chat && c.mode === "pure") {
-			if (this.jobs >= c.concurrency && this.talking) this.talking.abort();
-			while (this.jobs >= c.concurrency && !this.abort.signal.aborted && !seatControl?.signal.aborted) await wait(40);
+			// 本机千问逐条处理。七家十选一同时送进后端，最后几家会在轮到推理前就超时。
+			const drafting = v.event === "chooseCharacter" || (v.event === "chooseControl" && v.prompt?.endsWith("选择势力"));
+			const limit = drafting && c.fast && c.model === "qwen3-4b" && c.url.startsWith("http://127.0.0.1:") ? 1 : c.concurrency;
+			if (this.jobs >= limit && this.talking) this.talking.abort();
+			while (this.jobs >= limit && !this.abort.signal.aborted && !seatControl?.signal.aborted) await wait(40);
 			if (this.abort.signal.aborted || seatControl?.signal.aborted) return;
 		}
 		// 只有一个后台对话任务。并发满时优先让出位置给真实操作。
@@ -292,11 +295,15 @@ export class Models {
 			else book(bound, cap, true);
 			if (result.choices?.[0]?.finish_reason === "length") throw Error("模型输出被截断");
 			const answer = JSON.parse(text);
-			if (!chat && fast && /^evidence(?:09-stable|1\d|2[0-2]|25)$/.test(result.model)) {
+			if (!chat && fast && /^evidence(?:09-stable|1\d|2[0-2]|2[5-9])$/.test(result.model)) {
 				decision.source = "决策层";
 				decision.policy = result.model;
 			}
-			if (!chat && fast && result.model === "qwen3-4b-focus25") decision.model = result.model;
+			if (!chat && fast && /^qwen3-4b-focus2[5-9]$/.test(result.model)) decision.model = result.model;
+			if (!chat && fast && Array.isArray(result.review?.filtered) && result.review.filtered.length) {
+				decision.filtered = result.review.filtered.slice(0, v.moves.length).map(t => clamp(t, 60));
+				decision.filterReason = clamp(result.review.reason, 90);
+			}
 			if (controller?.signal.aborted || this.abort.signal.aborted) return;
 			if (chat) {
 				decision.purpose = clamp(answer?.purpose, 70);
@@ -432,7 +439,13 @@ export class Models {
 		// 选牌时尚不知道合法目标。等引擎列出实际选项再让模型决定，不复用预填座号。
 		let index;
 		const leave = fast && v.phase && v.skill === "长标" && !v.moves.some(x => x.selected) && m.clicks.at(-1)?.abandoned === v.skill ? v.moves.findIndex(x => x.kind === "cancel") : -1;
-		if (leave >= 0) {
+		// 同一可选赠牌询问退回空菜单后直接退出，不能把下一次独立触发也封掉。
+		const gift = fast && v.event === "chooseCardTarget" && /清俭|交给一名其他角色|交给一名角色/.test(v.prompt);
+		const quitGift = gift && visits.length && !v.moves.some(x => x.selected) && m.clicks.at(-1)?.abandonedGift ? v.moves.findIndex(x => x.kind === "cancel") : -1;
+		if (quitGift >= 0) {
+			index = quitGift;
+			decision = { source: "决策层", policy: "gift", reason: "已撤回本次赠牌，直接退出" };
+		} else if (leave >= 0) {
 			// 退回材料菜单后直接退出这次转化，避免再次枚举同一批无效目标。
 			index = leave;
 			decision = { source: "决策层", policy: "sequence", reason: "撤销材料后退出长标，保留其余出牌机会" };
@@ -484,6 +497,7 @@ export class Models {
 		if (fast && v.phase && !v.skill && move.kind === "card" && move.selected && v.moves.filter(x => x.selected).length === 1) m.skillMenu?.cards.add(move.label);
 		m.clicks.push({ state, exclusions, action: (move.selected ? "撤销 " : "") + move.label, original: engineIndices?.[chosen] ?? chosen, submitMove: placements.length > 0 && move.kind === "move" });
 		if (fast && v.phase && v.skill === "长标" && move.kind === "card" && move.selected) m.clicks.at(-1).abandoned = v.skill;
+		if (gift && move.selected && v.moves.filter(x => x.selected).length === 1) m.clicks.at(-1).abandonedGift = true;
 		if (v.previewPlan?.cost?.kind === "rejieyin" && move.kind === "card" && move.selected) m.clicks.at(-1).rejected = { label: move.label, zone: move.info?.zone };
 		if (v.phase && !move.selected) {
 			if (move.kind === "card") m.skipped.add(move.label);
@@ -516,10 +530,14 @@ export class Models {
 			if (v.previewPlan?.aims) entry.aims = v.previewPlan.aims;
 			if (v.previewPlan?.intent) entry.intent = v.previewPlan.intent;
 			if (v.previewPlan?.cost) entry.skillCost = v.previewPlan.cost;
-			if (borrow) entry.borrow = { ...borrow, guarded, reason: borrowRisk };
+			if (borrow) {
+				const filtered = decision.filtered?.includes("博览");
+				entry.borrow = { ...borrow, guarded: guarded || !!filtered, reason: borrowRisk || (filtered ? decision.filterReason : undefined) };
+			}
 			if (v.previewPlan?.exchange) entry.exchange = v.previewPlan.exchange;
 			if (v.previewPlan?.tactics) entry.tactics = v.previewPlan.tactics;
 			if (v.previewPlan?.sequence) entry.sequence = v.previewPlan.sequence;
+			if (v.previewPlan?.counter) entry.counter = v.previewPlan.counter;
 			if (v.previewPlan?.wards) entry.wards = v.previewPlan.wards;
 			if (v.previewPlan?.horizon) entry.horizon = { ...v.previewPlan.horizon, hits: v.previewPlan.hits };
 			if (v.cancelledCards) entry.cancelledCards = v.cancelledCards;

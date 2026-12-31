@@ -33,6 +33,7 @@ export class Match {
 		this.tickets = new Map();
 		this.blocked = new Map();
 		this.automatic = [];
+		this.controlChanges = [];
 		this.waiting = new Set();
 		this.models = new Models(this.config, this.native ? "" : room.key, this.roster);
 		this.minds = this.roster.map((s, i) => mind(i + 1, s.persona, this.config.cross ? room.memory[s.name] || [] : []));
@@ -177,9 +178,19 @@ export class Match {
 		this.add({ kind: "chat", text: String(text).trim().slice(0, 100), round: this.frame.round, from: n, to: 0, ...(ai ? { ai: true } : {}) });
 		this.room.update();
 	}
-	canTalk(n) {
+	canTalk(n, trigger) {
 		const s = this.roster[n - 1];
-		return !!(s?.bot && !s.mute && !this.drafting && !this.closed && !this.report && !this.error && !this.paused && !this.config.muted && this.config.mode !== "local" && this.frame?.board[n - 1] && !this.frame.board[n - 1].dead);
+		const p = this.frame?.board[n - 1];
+		if (!s?.bot || s.mute || this.drafting || this.closed || this.report || this.error || this.paused || this.config.muted || this.config.mode === "local" || !p) return false;
+		if (!p.dead) return true;
+		// 出局后只允许被真人直接叫到的座位接话，不参加自动闲聊或战术讨论。
+		if (!this.livelyChat || trigger?.kind !== "chat" || trigger.ai) return false;
+		const clean = text =>
+			String(text || "")
+				.replaceAll("麹", "麴")
+				.replace(/^[界神谋转起族晋]+/, "");
+		const text = clean(trigger.text);
+		return [n + "号", clean(p.short), clean(s.name)].some(name => name && text.startsWith(name) && /^[，,！!？?\s]*(?:说话|在吗|吱一声|还在吗|说两句)?[！!？?。\s]*$/.test(text.slice(name.length)));
 	}
 	get quickChat() {
 		return this.config.mode === "pure" && this.config.fast && this.format.id === "identity" && this.config.model === "qwen3-4b" && this.config.url.startsWith("http://127.0.0.1:");
@@ -256,7 +267,7 @@ export class Match {
 		if (reaction && (events.at(-1).round !== round || used >= (this.livelyChat ? 4 : 1))) return;
 		const last = this.chats.at(-1);
 		const lastChat = last?.seq || 0;
-		const eligible = this.minds.filter(m => this.canTalk(m.seat) && !(events.at(-1).kind === "chat" && m.seat === last?.from)).map(m => m.seat);
+		const eligible = this.minds.filter(m => this.canTalk(m.seat, events.at(-1)) && !(events.at(-1).kind === "chat" && m.seat === last?.from)).map(m => m.seat);
 		if (!eligible.length || (!this.models.key && !this.config.url.startsWith("http://"))) return;
 		const context = this.conversation();
 		const trigger = events.at(-1);
@@ -274,6 +285,16 @@ export class Match {
 					.slice(-32)
 					.map(({ kind, from, to, round }) => ({ kind, from, to, round }));
 				context.spoken = this.chats.filter(t => t.ai && t.round === round).map(t => t.from);
+				// 仅给桌聊公开发生过的动作，保留最近的当事人，不传私有菜单和底牌。
+				const recent = this.events.slice(-40).filter(t => t.seq < trigger.seq && trigger.seq - t.seq <= 36);
+				context.plays = recent
+					.filter(t => (t.kind === "useSkill" && ["设变", "进趋", "奇制", "明鉴"].includes(t.text)) || (t.kind === "recover" && t.viaSkill === "xingshuai") || (t.kind === "skillChoice" && t.viaSkill === "shebian"))
+					.slice(-8)
+					.map(({ from, to, kind, seq, text, item, origin }) => {
+						if (kind === "skillChoice") return { from, to, action: "设变", item, origin };
+						if (kind === "recover") return { from, to, action: "兴衰", laterHit: recent.some(a => a.seq > seq && a.kind === "damage" && a.from === from && a.to === to) };
+						return { from, to, action: text };
+					});
 			}
 			context.recent = this.events
 				.filter(t => t.round === round && t.seq < events.at(-1).seq && (["damage", "useCard", "useSkill"].includes(t.kind) || (t.kind === "give" && t.transfer === "gift") || (t.kind === "recover" && t.recovery === "rescue")))
@@ -292,7 +313,7 @@ export class Match {
 			if (detail.fallback) log.fallback = detail.fallback;
 			return;
 		}
-		if (!this.canTalk(n) || lastChat !== (this.chats.at(-1)?.seq || 0) || round !== this.frame.round) {
+		if (!this.canTalk(n, trigger) || lastChat !== (this.chats.at(-1)?.seq || 0) || round !== this.frame.round) {
 			log.status = "局势已变化";
 			return;
 		}
@@ -321,7 +342,7 @@ export class Match {
 		if (utterance.emotion && trigger.kind === "chat" && lastChat === this.chats.at(-1)?.seq && round === this.frame.round && this.emotions.reply(n, trigger.from, utterance.emotion, trigger.seq)) {
 			log.emotion = { to: trigger.from, name: utterance.emotion };
 		}
-		this.publish(n, text, lastChat, round, log);
+		this.publish(n, text, lastChat, round, log, trigger);
 		if (reaction && log.text) {
 			this.lastReaction = { round, at: Date.now(), count: used + 1 };
 			// 只让这次结算的另一位当事人接一句，计入本轮限额。真人插话时照常清空队列。
@@ -334,12 +355,12 @@ export class Match {
 			}
 		}
 	}
-	publish(n, text, lastChat, round, log) {
+	publish(n, text, lastChat, round, log, trigger) {
 		if (!text) {
 			log.status = log.emotion ? "发送表情" : text == null ? "未完成" : "保持沉默";
 			return;
 		}
-		if (!this.canTalk(n) || lastChat !== (this.chats.at(-1)?.seq || 0) || this.frame.round !== round) {
+		if (!this.canTalk(n, trigger) || lastChat !== (this.chats.at(-1)?.seq || 0) || this.frame.round !== round) {
 			log.status = "局势已变化";
 			return;
 		}
@@ -474,6 +495,8 @@ export class Match {
 		return index ?? 0;
 	}
 	takeover(n) {
+		const s = this.roster[n - 1];
+		if (s && !s.bot) this.controlChanges.push({ at: Date.now(), round: this.frame?.round, seat: n, connected: s.connected, auto: s.auto || false, pending: this.tickets.has(n) });
 		this.syncControls();
 		if (this.minds[n - 1]?.control && this.roster[n - 1].auto !== "model") {
 			this.minds[n - 1].control.abort();
@@ -527,6 +550,7 @@ export class Match {
 				mode: this.config.mode,
 				fast: this.config.mode === "pure" && this.config.fast,
 				automatic: this.automatic,
+				controlChanges: this.controlChanges,
 				description: this.native ? "本体原生 AI 或全真人对局，未请求模型。操作结果和技能记录见 events。" : "traces 按座位顺序记录选择。via 区分模型、决策层和本地。modelDecisions 只统计由模型选择的步骤，policyDecisions 统计决策层直接选择的步骤，policy 为策略版本。模型的合法菜单可能经过筛选，文字短评可能经过整理。options 和 kinds 为候选标签和类型，index 为本步选择，selected 为点击前已选编号，均从 0 开始。重排时 engineIndices 将候选编号映射回引擎编号。automatic 单列单选和选满后的自动提交。issues 记录重试或人工干预原因。reason 为模型短评、整理后的操作说明或本地规则，alternative 与 tradeoff 为模型提供的备选操作与代价，plan 为计划，target 为集火意向，suspect 为疑反座位，guesses 为本地身份估计，scores 为本地候选评分。发言记录含模型给出的简短交流目的或沉默原因。以上不含模型内部推理。",
 				seats: this.minds.map((m, i) => ({ seat: i + 1, name: this.stats[i].name, hero: heroes[this.stats[i].hero], role: this.format.roles[this.stats[i].role], decisions: m.trace.length, modelDecisions: m.trace.filter(t => t.via === "模型").length, policyDecisions: m.trace.filter(t => t.via === "决策层").length, spoken: this.chats.filter(t => t.ai && t.from === i + 1).length })),
 				conversation: this.chatTrace,

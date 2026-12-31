@@ -301,7 +301,7 @@ export default {
 			event.result = await player
 				.chooseCard({
 					position: "h",
-					prompt: "精策：扣置一张手牌，预测" + get.translation(trigger.player) + "此阶段使用的第一张牌",
+					prompt: "精策：扣置一张手牌，预测" + get.translation(trigger.player) + "此阶段的首张牌（颜色或类别相同、未使用牌均成功）",
 					ai: card => 6 - get.value(card),
 				})
 				.forResult();
@@ -315,11 +315,28 @@ export default {
 					const { cards, phase } = event;
 					const first = phase.player.getHistory("useCard", evt => evt.getParent("phaseUse", true) === phase)[0];
 					if (player.isIn()) await player.showCards(cards, "精策");
-					if (!player.isIn() || (first && get.suit(first.card) !== get.suit(cards[0]) && get.type2(first.card) !== get.type2(cards[0]))) {
+					if (!player.isIn() || (first && get.color(first.card) !== get.color(cards[0]) && get.type2(first.card) !== get.type2(cards[0]))) {
 						await game.cardsDiscard(cards);
 						return;
 					}
 					await player.addToExpansion({ cards, animate: "gain2", gaintag: ["tao_jingce"] });
+					if (!player.isIn()) return;
+					// 额外出牌阶段的使用者不一定是当前回合角色。
+					const target = _status.currentPhase;
+					if (target?.isIn() && target.countDiscardableCards(player, "he")) {
+						const { index } = await player
+							.chooseControl({
+								controls: ["摸一张牌", "弃置" + get.translation(target) + "一张牌"],
+								prompt: "精策：请选择一项",
+								choice: get.attitude(player, target) < 0 ? 1 : 0,
+								ai: () => _status.event.choice,
+							})
+							.forResult();
+						if (index === 1) {
+							await player.discardPlayerCard({ target, position: "he", forced: true });
+							return;
+						}
+					}
 					await player.draw();
 				},
 				{ player, cards, phase: trigger }
@@ -335,35 +352,16 @@ export default {
 	tao_yusui: {
 		trigger: { player: "phaseJieshuBegin" },
 		async cost(event, trigger, player) {
-			const cards = player.getExpansions("tao_jingce");
-			if (!lib.suit.every(suit => cards.some(card => get.suit(card) === suit))) {
-				event.result = await player.chooseBool({ prompt: "御绥：是否摸两张牌并将其中一张加入“策”？", choice: true }).forResult();
-				return;
-			}
-			const result = await player
-				.chooseButton({
-					createDialog: ["御绥：弃置每种花色各一张“策”，然后摸四张牌或造成伤害", cards],
-					selectButton: 4,
-					complexSelect: true,
-					filterButton(button) {
-						const suit = get.suit(button.link);
-						return lib.suit.includes(suit) && !ui.selected.buttons.some(b => get.suit(b.link) === suit);
-					},
-					ai: () => 1,
-				})
-				.forResult();
-			event.result = { bool: result.bool, cards: result.links };
+			event.result = await player.chooseBool({ prompt: "御绥：是否摸两张牌并将一张手牌加入“策”？集齐四种花色后可立即使用。", choice: true }).forResult();
 		},
 		async content(event, trigger, player) {
-			if (!event.cards?.length) {
-				const result = await player.draw(2).forResult();
-				const cards = result.cards.filter(card => player.getCards("h").includes(card));
-				if (!cards.length) return;
+			await player.draw(2);
+			if (!player.isIn()) return;
+			if (player.countCards("h")) {
 				const picked = await player
 					.chooseCard({
-						prompt: "御绥：将一张刚摸到的牌加入“策”",
+						prompt: "御绥：将一张手牌加入“策”",
 						position: "h",
-						filterCard: card => _status.event.drawn.includes(card),
 						forced: true,
 						ai(card) {
 							const same = get
@@ -373,12 +371,27 @@ export default {
 							return (same ? 10 : 20) - get.value(card);
 						},
 					})
-					.set("drawn", cards)
 					.forResult();
-				await player.addToExpansion({ cards: picked.cards, source: player, animate: "give", gaintag: ["tao_jingce"] });
-				return;
+				if (picked.cards?.length) await player.addToExpansion({ cards: picked.cards, source: player, animate: "give", gaintag: ["tao_jingce"] });
 			}
-			await player.loseToDiscardpile({ cards: event.cards });
+			// 新放入的牌可以补齐最后一种花色，已有四种花色也要先完成摸牌和入策。
+			const cards = player.getExpansions("tao_jingce");
+			if (!player.isIn() || !lib.suit.every(suit => cards.some(card => get.suit(card) === suit))) return;
+			const payment = await player
+				.chooseButton({
+					createDialog: ["御绥：将每种花色各一张“策”置入弃牌堆，然后摸四张牌或造成伤害（取消则保留“策”）", cards],
+					selectButton: 4,
+					complexSelect: true,
+					filterButton(button) {
+						const suit = get.suit(button.link);
+						return lib.suit.includes(suit) && !ui.selected.buttons.some(b => get.suit(b.link) === suit);
+					},
+					ai: () => 1,
+				})
+				.forResult();
+			if (!payment.bool) return;
+			await player.loseToDiscardpile({ cards: payment.links });
+			if (!player.isIn()) return;
 			const result = await player
 				.chooseTarget({
 					prompt: "御绥：对至多两名角色各造成1点伤害，或取消并摸四张牌",

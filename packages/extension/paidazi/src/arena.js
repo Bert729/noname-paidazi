@@ -308,6 +308,29 @@ function optionDialog(g, items) {
 	activeDialog.buttons.forEach((node, i) => action(node, ...items[i]));
 	return activeDialog;
 }
+function skillDialog(g) {
+	const dialog = (activeDialog = ui.create.dialog("hidden"));
+	dialog.classList.add("pd-skill-options", "fixed");
+	dialog.forcebutton = true;
+	const title = document.createElement("h2");
+	title.textContent = g.prompt;
+	dialog.content.append(title);
+	for (const [index, move] of g.moves.entries()) {
+		const row = document.createElement("button");
+		row.type = "button";
+		const name = document.createElement("strong");
+		name.textContent = move.info.skillName;
+		row.append(name, move.info.description);
+		row.addEventListener("click", e => {
+			e.stopPropagation();
+			selectNode(row);
+		});
+		action(row, move, index);
+		dialog.content.append(row);
+	}
+	statusLine.textContent = "";
+	dialog.open();
+}
 let activeChoice;
 function selectNode(node) {
 	if (node?.dataset.ticket !== String(currentTicket) || !offered.has(node)) return;
@@ -362,6 +385,11 @@ async function playChoice(event, g, choice) {
 		choice.child = g.single === "card" ? game.me.chooseCard({ ...options, position: "he", selectCard: 1, filterCard: node => nodes.has(node) }) : game.me.chooseTarget({ ...options, selectTarget: 1, filterTarget: (card, source, target) => nodes.has(target) });
 		const result = await choice.child.forResult();
 		index = result.bool ? nodes.get(g.single === "card" ? result.cards[0] : result.targets[0]) : cancel;
+	} else if (g.event === "chooseControl" && moves.every(m => m.kind === "control" && m.info?.skillName)) {
+		index = await new Promise(resolve => {
+			choice.resolve = resolve;
+			skillDialog(g);
+		});
 	} else if ((g.event === "chooseControl" || g.event === "bid") && moves.every(m => m.kind === "control")) {
 		if (g.event === "bid")
 			draft(
@@ -874,7 +902,7 @@ function throwAtCursor(index) {
 function keyboard(e) {
 	if (document.querySelector(".pd-pile[open]")) return;
 	if (!state) return;
-	if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || e.target.closest?.("input,textarea,[contenteditable]")) return;
+	if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || e.target.closest?.("input,textarea,[contenteditable],.pd-skill-options button")) return;
 	const digit = e.code?.match(/^(?:Numpad|Digit)([1-4])$/)?.[1] || e.key;
 	if (e.key === "Escape" && intro?.isConnected) closeIntro();
 	else if (e.key === "Escape") notify("fold");

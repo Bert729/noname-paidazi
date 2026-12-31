@@ -132,6 +132,83 @@
 #arena .pd-draft {
 	background-color: #21170fc2;
 }
+#arena .dialog.pd-skill-options {
+	inset: 0;
+	margin: auto;
+	display: flex;
+	flex-direction: column;
+	width: min(39em, 92%);
+	font-size: 17px;
+	height: fit-content !important;
+	min-height: 0;
+	max-height: 84%;
+	z-index: 15;
+	background: #21180ff7;
+	border: 1px solid #b69254;
+	border-radius: 12px;
+	box-shadow: 0 8px 32px #0009;
+}
+#arena .pd-skill-options > .content-container {
+	position: relative;
+	height: auto;
+	overflow: hidden auto;
+	scroll-padding-top: 3.4em;
+	overscroll-behavior: contain;
+	touch-action: pan-y;
+}
+#arena .pd-skill-options .content {
+	position: relative;
+	width: 100%;
+	font-size: inherit;
+	padding: 0 0.7em 0.7em;
+	box-sizing: border-box;
+	overflow: visible;
+}
+#arena .pd-skill-options h2 {
+	position: sticky;
+	top: 0;
+	margin: 0;
+	padding: 0.6em 0;
+	color: #ffdf9b;
+	background: #21180f;
+	font:
+		1.23em/1.4 "xinwei",
+		"KaiTi",
+		serif;
+}
+#arena .pd-skill-options button {
+	display: block;
+	width: 100%;
+	padding: 0.55em 0.8em;
+	border: 1px solid #876941;
+	border-radius: 7px;
+	background: #44321f;
+	color: #fff4df;
+	text-align: left;
+	font:
+		1em/1.6 "Microsoft YaHei",
+		sans-serif;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+#arena .pd-skill-options button + button {
+	margin-top: 0.5em;
+}
+#arena .pd-skill-options button:is(:hover, :focus-visible) {
+	background: #5e4123;
+	border-color: #ffcf79;
+}
+#arena .pd-skill-options strong {
+	display: block;
+	color: #ffda84;
+	font-size: 1.12em;
+}
+/* 窄屏时本体会整体缩小八人牌桌，技能说明仍需保持可读。 */
+@media (max-width: 800px) {
+	#arena .dialog.pd-skill-options {
+		font-size: clamp(20px, 52px - 4vw, 40px);
+	}
+}
 @media (max-width: 910px) {
 	#window .pd-phase {
 		display: none;

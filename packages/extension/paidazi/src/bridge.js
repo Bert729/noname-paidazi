@@ -16,12 +16,12 @@ export default async function preload({ lib, game, get, ui, _status }) {
 		pending = [],
 		lastWait = 0;
 	const seat = p => seats.indexOf(p) + 1;
-	const plain = x =>
+	const plainText = x =>
 		String(x ?? "")
 			.replace(/<[^>]*>/g, "")
 			.replace(/\s+/g, " ")
-			.trim()
-			.slice(0, 230);
+			.trim();
+	const plain = x => plainText(x).slice(0, 230);
 	const tr = x => (x ? plain(get.translation(x)) : "");
 	const groupName = group => (group && group !== "unknown" ? tr(lib.translate[group + "2"] ? group + "2" : group) : "");
 	const referenceNames = new Map(Object.values(table).flatMap(group => Object.entries(group).map(([name, id]) => [id, name])));
@@ -485,13 +485,19 @@ export default async function preload({ lib, game, get, ui, _status }) {
 			await selectOnline(event, client);
 			return;
 		}
+		const bolan = name === "chooseControl" && event.prompt?.startsWith?.("博览：") && Array.isArray(choiceList);
 		const moves =
 			name === "chooseBool"
 				? [
 						{ kind: "ok", label: "确定" },
 						{ kind: "cancel", label: "取消" },
 					]
-				: controls.map((key, i) => ({ kind: "control", key, label: plain(choiceList?.[i]) || tr(key) }));
+				: controls.map((key, i) => {
+						const move = { kind: "control", key, label: plain(choiceList?.[i]) || tr(key) };
+						// 博览也能替别人选技能。沿用本次询问里按获得者生成的说明，保留超过操作标题上限的部分。
+						if (bolan && choiceList[i]) move.info = { skillName: tr(key), description: plainText(choiceList[i]).replace(/^【[^】]+】\s*/, "") };
+						return move;
+					});
 		const prompt = [event.prompt, event.prompt2]
 			.filter(x => typeof x === "string")
 			.map(plain)
